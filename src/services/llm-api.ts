@@ -1,6 +1,6 @@
 import type { LLMModel, MessageNode, UsageMetadata } from '../types';
 import { auth } from '../config/firebase';
-import { captureException } from '../composables/usePostHog';
+import { captureException } from '../lib/analytics';
 
 interface ChatMessage {
   role: 'system' | 'user' | 'assistant';

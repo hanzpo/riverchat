@@ -1,0 +1,82 @@
+.graph-canvas {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  background: var(--color-background);
+}
+
+.graph-canvas .react-flow {
+  background: transparent;
+  color-scheme: dark;
+}
+
+.graph-canvas .react-flow__minimap {
+  background: var(--color-background-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.graph-canvas .react-flow__controls {
+  background: var(--color-background-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: none;
+}
+
+.graph-canvas .react-flow__controls-button {
+  box-sizing: content-box;
+  width: 30px;
+  height: 30px;
+  padding: 5px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  transition: background-color 0.12s var(--ease-in-out);
+}
+
+.graph-canvas .react-flow__controls-button:last-child {
+  border-bottom: none;
+}
+
+.graph-canvas .react-flow__controls-button svg {
+  fill: var(--color-text-secondary);
+  max-width: 12px;
+  max-height: 12px;
+}
+
+.graph-canvas .react-flow__controls-button:hover {
+  background: var(--color-background-hover);
+}
+
+.graph-canvas .react-flow__controls-button:hover svg {
+  fill: var(--color-text-primary);
+}
+
+.graph-canvas .react-flow__node-custom {
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 12px;
+}
+
+.graph-canvas .react-flow__edge-path {
+  stroke-linecap: round;
+}
+
+.graph-canvas .react-flow__attribution {
+  background: transparent;
+}
+
+.graph-canvas .react-flow__attribution a {
+  color: var(--color-text-tertiary);
+}
+
+.selection-rectangle {
+  position: absolute;
+  border: 1px solid var(--color-primary);
+  background: var(--color-primary-muted);
+  pointer-events: none;
+}

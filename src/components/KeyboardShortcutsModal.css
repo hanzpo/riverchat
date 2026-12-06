@@ -1,0 +1,60 @@
+.ks-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px 32px;
+}
+
+.ks-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  margin-bottom: 6px;
+}
+
+.ks-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 5px 0;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.ks-row + .ks-row {
+  border-top: 1px solid var(--color-border);
+}
+
+.ks-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--color-border-light);
+  border-radius: 4px;
+  background: var(--color-background-tertiary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--color-text-primary);
+}
+
+.ks-tips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.ks-tips .ks-kbd {
+  margin: 0 2px;
+}
+
+@media (max-width: 720px) {
+  .ks-grid {
+    grid-template-columns: 1fr;
+  }
+}

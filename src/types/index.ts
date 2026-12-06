@@ -102,23 +102,6 @@ export interface ContextMenuItem {
   condition?: (node: MessageNode) => boolean;
 }
 
-// Vue Flow specific types
-export interface VueFlowNode {
-  id: string;
-  type: string;
-  position: { x: number; y: number };
-  data: MessageNode;
-}
-
-export interface VueFlowEdge {
-  id: string;
-  source: string;
-  target: string;
-  type?: string;
-  animated?: boolean;
-  style?: Record<string, string>;
-}
-
 /**
  * Default model ID for new users: a cheap, fast budget model that is
  * accessible on the free tier. Can be overridden via the

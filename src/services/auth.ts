@@ -20,7 +20,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from '../config/firebase';
 import { CacheService } from './cache';
-import { usePostHog } from '../composables/usePostHog';
+import { analytics } from '../lib/analytics';
 import type { SubscriptionTier } from '../types';
 
 /**
@@ -108,7 +108,6 @@ export class AuthService {
 
       CacheService.cacheAuthState(userCredential.user);
 
-      const analytics = usePostHog();
       // If the profile was just created or just merged with Google info, the
       // cached copy (and `existingProfile`) is stale — bypass the cache.
       const profile =
@@ -129,21 +128,22 @@ export class AuthService {
       console.error('Google sign-in error:', error);
 
       if (error.code === 'auth/popup-closed-by-user') {
-        throw new Error('Sign-in cancelled. You closed the popup window.');
+        throw new Error('Sign-in cancelled. You closed the popup window.', { cause: error });
       }
       if (error.code === 'auth/popup-blocked') {
         throw new Error(
-          'Pop-up was blocked by your browser. Please enable pop-ups for this site and try again.'
+          'Pop-up was blocked by your browser. Please enable pop-ups for this site and try again.',
+          { cause: error }
         );
       }
       if (error.code === 'auth/cancelled-popup-request') {
-        throw new Error('Sign-in cancelled. Please try again.');
+        throw new Error('Sign-in cancelled. Please try again.', { cause: error });
       }
       if (error.code === 'auth/credential-already-in-use') {
         throw error;
       }
 
-      throw new Error(this.getAuthErrorMessage(error.code));
+      throw new Error(this.getAuthErrorMessage(error.code), { cause: error });
     }
   }
 
@@ -162,7 +162,6 @@ export class AuthService {
 
       CacheService.cacheAuthState(user);
 
-      const analytics = usePostHog();
       analytics.identify(user.uid);
       analytics.capture('anonymous_user_created');
 
@@ -179,14 +178,13 @@ export class AuthService {
 
   static async logout(): Promise<void> {
     try {
-      const analytics = usePostHog();
       analytics.capture('user_signed_out');
       analytics.reset();
       CacheService.clearAll();
       await signOut(auth);
     } catch (error) {
       console.error('Logout error:', error);
-      throw new Error('Failed to sign out. Please try again.');
+      throw new Error('Failed to sign out. Please try again.', { cause: error });
     }
   }
 
@@ -203,7 +201,6 @@ export class AuthService {
     return onAuthStateChanged(auth, async (user) => {
       if (user) {
         CacheService.cacheAuthState(user);
-        const analytics = usePostHog();
         const profile = await this.getUserProfile(user.uid);
         if (profile) {
           analytics.identify(user.uid, profile);

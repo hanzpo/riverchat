@@ -1,0 +1,42 @@
+.rd-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 8px 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 0.12s var(--ease-in-out);
+}
+
+.rd-row:hover,
+.rd-row:focus-visible {
+  background: var(--color-background-hover);
+}
+
+.rd-row-actions {
+  opacity: 0;
+  transition: opacity 0.12s var(--ease-in-out);
+}
+
+.rd-row:hover .rd-row-actions,
+.rd-row:focus-within .rd-row-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .rd-row-actions {
+    opacity: 1;
+  }
+}
+
+.rd-current-pill {
+  flex-shrink: 0;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-light);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--color-text-secondary);
+}

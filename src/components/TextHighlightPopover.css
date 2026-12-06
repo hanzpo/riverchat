@@ -1,0 +1,29 @@
+.text-highlight-popover {
+  position: fixed;
+  display: flex;
+  background: var(--color-background-elevated);
+  border: 1px solid var(--color-border-light);
+  border-radius: 8px;
+  padding: 3px;
+  box-shadow: var(--shadow-lg);
+  transform: translateY(-100%) translateY(-8px);
+  animation: var(--animate-fadeIn);
+}
+
+.text-highlight-popover .popover-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s var(--ease-in-out);
+}
+
+.text-highlight-popover .popover-button:hover {
+  background: var(--color-background-hover);
+}

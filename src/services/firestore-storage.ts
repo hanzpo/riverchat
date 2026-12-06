@@ -111,9 +111,9 @@ export class FirestoreStorageService {
     }
   }
 
-  static async saveRiver(river: River): Promise<void> {
+  static async saveRiver(input: River): Promise<void> {
     const user = await AuthService.getCurrentUserAsync();
-    river.lastModified = new Date().toISOString();
+    const river: River = stripUndefined({ ...input, lastModified: new Date().toISOString() });
 
     if (!user) {
       this.saveLocalRiver(river);
@@ -122,12 +122,13 @@ export class FirestoreStorageService {
 
     try {
       const riverRef = doc(db, 'users', user.uid, 'rivers', river.id);
-      await setDoc(riverRef, { ...stripUndefined(river), updatedAt: serverTimestamp() });
+      await setDoc(riverRef, { ...river, updatedAt: serverTimestamp() });
     } catch (error) {
       console.error('Error saving river to Firestore:', error);
       this.saveLocalRiver(river);
       throw new Error(
-        'Could not save this river to the cloud. Changes are kept in this browser only.'
+        'Could not save this river to the cloud. Changes are kept in this browser only.',
+        { cause: error }
       );
     } finally {
       CacheService.clearRiversMetadata();

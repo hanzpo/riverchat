@@ -9,6 +9,7 @@ import {
 } from '../config/models.js';
 import { tierCanAccessCategory, allowedCategories, TIER_CONFIGS } from '../config/tiers.js';
 import { isAllowedOrigin } from '../config/origins.js';
+import { systemPrompt } from '../services/systemPrompt.js';
 import {
   getBalance,
   reserveCredits,
@@ -242,10 +243,10 @@ async function handleStreamRequest(
     return;
   }
 
-  const VALID_ROLES = ['system', 'user', 'assistant'] as const;
+  const VALID_ROLES = ['user', 'assistant'] as const;
   type ValidRole = (typeof VALID_ROLES)[number];
   const validRoleSet = new Set<string>(VALID_ROLES);
-  const messages: Array<{ role: ValidRole; content: string }> = [];
+  const messages: Array<{ role: ValidRole | 'system'; content: string }> = [];
   let totalContentChars = 0;
   for (const msg of rawMessages) {
     if (!msg || typeof msg !== 'object') {
@@ -276,6 +277,7 @@ async function handleStreamRequest(
     res.status(400).json({ error: `Unknown model: ${modelId}` });
     return;
   }
+  messages.unshift({ role: 'system', content: systemPrompt(modelConfig) });
 
   // 5. Check tier access
   let balance;

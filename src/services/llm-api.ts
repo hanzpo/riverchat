@@ -52,7 +52,7 @@ export class LLMAPIService {
     allNodes: Record<string, MessageNode>,
     webSearchEnabled: boolean,
     onToken: (token: string) => void,
-    onComplete: (usage?: UsageMetadata) => void,
+    onComplete: (usage: UsageMetadata | undefined, truncated: boolean) => void,
     onError: (error: string) => void,
     signal?: AbortSignal
   ): Promise<void> {
@@ -181,7 +181,7 @@ export class LLMAPIService {
     messages: ChatMessage[],
     webSearchEnabled: boolean,
     onToken: (token: string) => void,
-    onComplete: (usage?: UsageMetadata) => void,
+    onComplete: (usage: UsageMetadata | undefined, truncated: boolean) => void,
     onError: (error: string) => void,
     signal?: AbortSignal
   ): Promise<void> {
@@ -275,6 +275,7 @@ export class LLMAPIService {
       const decoder = new TextDecoder();
       let buffer = '';
       let usageData: UsageMetadata | undefined;
+      let truncated = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -311,10 +312,12 @@ export class LLMAPIService {
               }
 
               // Standard OpenRouter SSE token
-              const token = parsed.choices?.[0]?.delta?.content;
+              const choice = parsed.choices?.[0];
+              const token = choice?.delta?.content;
               if (token) {
                 onToken(token);
               }
+              if (choice?.finish_reason === 'length') truncated = true;
             } catch {
               // Ignore parse errors for partial JSON
             }
@@ -322,7 +325,7 @@ export class LLMAPIService {
         }
       }
 
-      onComplete(usageData);
+      onComplete(usageData, truncated);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
         // Distinguish our timeout from an intentional caller cancellation

@@ -404,6 +404,21 @@ export default function ChatHistory({ layout = 'panel', onClose, onPopOut }: Pro
                       ) : null}
                     </div>
 
+                    {message.truncated && message.state === 'complete' && (
+                      <p className="msg-truncated">
+                        <span>The reply reached the length limit.</span>
+                        {message.id === path[path.length - 1]?.id && message.model && (
+                          <button
+                            className="btn-ghost"
+                            disabled={isSending}
+                            onClick={() => void sendMessage('Continue', [message.model!], false)}
+                          >
+                            Continue
+                          </button>
+                        )}
+                      </p>
+                    )}
+
                     {message.state === 'error' && (
                       <p className="msg-error">
                         <WarningCircle size={14} className="shrink-0 mt-px" />

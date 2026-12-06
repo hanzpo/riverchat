@@ -152,6 +152,15 @@
   overflow-wrap: anywhere;
 }
 
+.msg-truncated {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--color-text-tertiary);
+}
+
 .chat-nudge {
   display: flex;
   align-items: center;

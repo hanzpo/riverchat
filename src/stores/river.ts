@@ -361,12 +361,13 @@ export const useRiverStore = create<RiverState>()(
             pending += token;
             if (flushHandle === null) flushHandle = requestAnimationFrame(flush);
           },
-          (usage) => {
+          (usage, truncated) => {
             activeStreamControllers.delete(controller);
             flush();
             let length = 0;
             updateLiveNode(riverId, aiNode.id, (node) => {
               node.state = 'complete';
+              if (truncated) node.truncated = true;
               length = node.content.length;
             });
             if (get().currentRiver?.id !== riverId) return;

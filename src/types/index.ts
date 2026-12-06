@@ -62,6 +62,7 @@ export interface MessageNode {
   state: NodeState;
   model?: LLMModel; // Only for AI nodes
   error?: string; // Only for error state
+  truncated?: boolean;
   position?: { x: number; y: number }; // Node position in the canvas
   branchMetadata?: BranchMetadata; // Metadata for branches created from text selection
 }

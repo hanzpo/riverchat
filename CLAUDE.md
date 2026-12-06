@@ -11,11 +11,11 @@ src/                      Frontend (React 19 + TS)
   stores/                 Zustand stores: river (graph + streaming + autosave), ui, subscription
   hooks/, lib/            Keyboard shortcuts, modal focus; analytics, clipboard, debounce
   services/               IO layer: auth, firestore-storage, cloud-functions (callable
-                          wrappers), llm-api / openrouter (chat streaming via backend)
+                          wrappers), llm-api (chat streaming via backend)
   config/                 firebase.ts (app init), models.ts (model catalog — see invariants)
   types/, utils/
 functions/                Firebase Cloud Functions (separate npm package, Node 22, tsc build)
-  src/functions/          streamChat, getModels, getBalance, createCheckout,
+  src/functions/          streamChat, getBalance, createCheckout,
                           createTopupCheckout, createPortalSession, stripeWebhook,
                           resetMonthlyCredits
   src/services/           openrouter (server-side proxy, holds the API key), credits,
@@ -28,7 +28,7 @@ public/                   Static assets (sitemap, robots, og images, _headers)
 
 ## Key invariants
 
-- **Duplicated model catalog**: the model list exists in BOTH `src/config/models.ts` (client) and `functions/src/config/models.ts` (server, authoritative for pricing). They MUST stay in sync — a sync test in `src/config/` guards this. If you add/remove/rename a model, change both files.
+- **One model catalog**: models, prices and tiers live only in `functions/src/config/models.ts` and `tiers.ts`. The client imports those files directly (`src/config/models.ts` maps them to `LLMModel`). `tiers.ts` must not read `process` at module scope, because it is bundled into the client.
 - **Credits are integer cents.** All balance/cost fields (`subscriptionCredits`, `prepaidCredits`, `total`, usage `cost`) are cents, never dollars or floats of dollars.
 - **Pricing markup is 1.5x** OpenRouter cost (`MARKUP_MULTIPLIER` in `functions/src/config/tiers.ts`). User-facing per-token prices are computed from `orPrice * 1.5`.
 - **Never expose API keys client-side.** The OpenRouter key lives only in Cloud Functions. Do not add `VITE_`-prefixed env vars for LLM provider keys — anything `VITE_*` is bundled into the client.

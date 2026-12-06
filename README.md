@@ -17,8 +17,8 @@ A non-linear chat application that visualizes AI conversations as branching grap
 
 | Layer | Technology |
 |-------|------------|
-| Frontend | Vue 3, TypeScript, Vite, Tailwind CSS |
-| Graph | Vue Flow |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS, Zustand |
+| Graph | React Flow |
 | Backend | Firebase Cloud Functions (Node.js) |
 | Database | Firestore |
 | Auth | Firebase Auth |
@@ -70,13 +70,14 @@ npm run deploy     # Deploy to Firebase
 ```
 riverchat/
   src/
-    components/       # Vue components (graph, chat panel, modals, etc.)
-    composables/      # State management and logic hooks
+    app/              # Root component and app actions
+    components/       # React components (graph, chat panel, modals, etc.)
+    stores/           # Zustand stores (river, UI, subscription)
+    hooks/            # Keyboard shortcuts, modal focus
+    lib/              # Analytics, clipboard, debounce
     services/         # LLM streaming, Firestore, auth, caching
     config/           # Firebase init, model catalog
     types/            # TypeScript type definitions
-    router/           # Vue Router config
-    App.vue           # Root component
   functions/
     src/
       functions/      # Cloud Functions (chat proxy, billing, webhooks)

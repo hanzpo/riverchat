@@ -1,17 +1,19 @@
 # RiverChat — Contributor / AI Context
 
-RiverChat is a branching AI chat app: conversations are a graph ("river") where any message can fork into parallel threads, each potentially answered by a different LLM. Vue 3 + TypeScript + Vite frontend, Firebase (Auth, Firestore, Cloud Functions) backend. LLM calls go through OpenRouter, proxied server-side by a Cloud Function — the client never talks to OpenRouter directly.
+RiverChat is a branching AI chat app: conversations are a graph ("river") where any message can fork into parallel threads, each potentially answered by a different LLM. React 19 + TypeScript + Vite frontend, Firebase (Auth, Firestore, Cloud Functions) backend. LLM calls go through OpenRouter, proxied server-side by a Cloud Function — the client never talks to OpenRouter directly.
 
 ## Architecture
 
 ```
-src/                      Frontend (Vue 3 + TS)
-  components/             UI (GraphCanvas, ChatModal, ModelDropdown, Settings, ...)
-  composables/            State/logic (useRiverChat, useChatPanel, useSubscription, ...)
+src/                      Frontend (React 19 + TS)
+  app/                    App.tsx (root) + actions.ts (UI actions on top of the stores)
+  components/             UI (GraphCanvas, ChatHistory, ModelDropdown, SettingsPage, ...)
+  stores/                 Zustand stores: river (graph + streaming + autosave), ui, subscription
+  hooks/, lib/            Keyboard shortcuts, modal focus; analytics, clipboard, debounce
   services/               IO layer: auth, firestore-storage, cloud-functions (callable
                           wrappers), llm-api / openrouter (chat streaming via backend)
   config/                 firebase.ts (app init), models.ts (model catalog — see invariants)
-  router/, types/, utils/
+  types/, utils/
 functions/                Firebase Cloud Functions (separate npm package, Node 22, tsc build)
   src/functions/          streamChat, getModels, getBalance, createCheckout,
                           createTopupCheckout, createPortalSession, stripeWebhook,
@@ -20,7 +22,7 @@ functions/                Firebase Cloud Functions (separate npm package, Node 2
                           stripe, usage
   src/config/             models.ts + tiers.ts (authoritative catalog + MARKUP_MULTIPLIER)
   src/middleware/         auth (callable auth checks)
-e2e/                      Playwright suite (bug-hunt.spec.ts)
+e2e/                      Playwright suite (app.spec.ts)
 public/                   Static assets (sitemap, robots, og images, _headers)
 ```
 
@@ -39,7 +41,7 @@ Root (frontend):
 npm run dev            # Vite dev server
 npm test               # vitest run (unit tests)
 npm run test:coverage  # vitest with v8 coverage -> coverage/
-npm run typecheck      # vue-tsc -b
+npm run typecheck      # tsc -b
 npm run build          # typecheck + vite production build
 npm run lint           # ESLint (flat config; errors gate, warnings are legacy debt)
 npm run format         # Prettier over src/

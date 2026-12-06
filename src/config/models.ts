@@ -34,8 +34,8 @@ const DEFS: ModelDef[] = [
     name: 'Llama 4 Maverick',
     provider: 'Meta',
     category: 'budget',
-    contextLength: 1048576,
-    orPrice: [0.2, 0.8],
+    contextLength: 524288,
+    orPrice: [0.35, 1.0],
   },
   {
     id: 'deepseek/deepseek-v4-flash-0731',
@@ -43,15 +43,7 @@ const DEFS: ModelDef[] = [
     provider: 'DeepSeek',
     category: 'budget',
     contextLength: 1048576,
-    orPrice: [0.09, 0.18],
-  },
-  {
-    id: 'deepseek/deepseek-v4-pro',
-    name: 'DeepSeek V4 Pro',
-    provider: 'DeepSeek',
-    category: 'budget',
-    contextLength: 1048576,
-    orPrice: [0.435, 0.87],
+    orPrice: [0.06, 0.18],
   },
   {
     id: 'openai/gpt-5.6-luna',
@@ -59,15 +51,7 @@ const DEFS: ModelDef[] = [
     provider: 'OpenAI',
     category: 'budget',
     contextLength: 1050000,
-    orPrice: [0.1, 0.6],
-  },
-  {
-    id: 'poolside/laguna-s-2.1',
-    name: 'Laguna S 2.1',
-    provider: 'Poolside',
-    category: 'budget',
-    contextLength: 1048576,
-    orPrice: [0.09, 0.18],
+    orPrice: [0.2, 1.2],
   },
   {
     id: 'tencent/hy3',
@@ -78,11 +62,11 @@ const DEFS: ModelDef[] = [
     orPrice: [0.132, 0.528],
   },
   {
-    id: 'xiaomi/mimo-v2.5-pro',
-    name: 'MiMo V2.5 Pro',
+    id: 'xiaomi/mimo-v2.6-pro',
+    name: 'MiMo V2.6 Pro',
     provider: 'Xiaomi',
     category: 'budget',
-    contextLength: 1050000,
+    contextLength: 1048576,
     orPrice: [0.435, 0.87],
   },
   {
@@ -90,11 +74,19 @@ const DEFS: ModelDef[] = [
     name: 'Step 3.7 Flash',
     provider: 'StepFun',
     category: 'budget',
-    contextLength: 262144,
+    contextLength: 256000,
     orPrice: [0.2, 1.15],
   },
 
   // Standard
+  {
+    id: 'deepseek/deepseek-v4-pro',
+    name: 'DeepSeek V4 Pro',
+    provider: 'DeepSeek',
+    category: 'standard',
+    contextLength: 1048576,
+    orPrice: [0.89, 1.507],
+  },
   {
     id: 'minimax/minimax-m3',
     name: 'MiniMax M3',
@@ -109,7 +101,7 @@ const DEFS: ModelDef[] = [
     provider: 'OpenAI',
     category: 'standard',
     contextLength: 1050000,
-    orPrice: [1.0, 6.0],
+    orPrice: [2.0, 12.0],
   },
   {
     id: 'moonshotai/kimi-k2.6',
@@ -117,7 +109,7 @@ const DEFS: ModelDef[] = [
     provider: 'Moonshot',
     category: 'standard',
     contextLength: 262144,
-    orPrice: [0.589, 2.48],
+    orPrice: [0.95, 4.0],
   },
   {
     id: 'qwen/qwen3.7-plus',
@@ -141,7 +133,7 @@ const DEFS: ModelDef[] = [
     provider: 'Google',
     category: 'standard',
     contextLength: 1048576,
-    orPrice: [1.5, 7.5],
+    orPrice: [0.75, 3.75],
   },
   {
     id: 'z-ai/glm-5.2',
@@ -149,7 +141,7 @@ const DEFS: ModelDef[] = [
     provider: 'Z.ai',
     category: 'standard',
     contextLength: 1048576,
-    orPrice: [0.76, 2.42],
+    orPrice: [0.007, 5.8],
   },
   {
     id: 'bytedance-seed/seed-2.0-lite',
@@ -165,15 +157,15 @@ const DEFS: ModelDef[] = [
     provider: 'Amazon',
     category: 'standard',
     contextLength: 1000000,
-    orPrice: [0.3, 2.5],
+    orPrice: [0.33, 2.75],
   },
   {
     id: 'nvidia/nemotron-3-ultra-550b-a55b',
     name: 'Nemotron 3 Ultra',
     provider: 'NVIDIA',
     category: 'standard',
-    contextLength: 524288,
-    orPrice: [0.6, 3.6],
+    contextLength: 262144,
+    orPrice: [0.5, 2.15],
   },
   {
     id: 'thinkingmachines/inkling',
@@ -215,7 +207,7 @@ const DEFS: ModelDef[] = [
     provider: 'Moonshot',
     category: 'premium',
     contextLength: 1048576,
-    orPrice: [3.0, 15.0],
+    orPrice: [0.192, 15.9],
   },
   {
     id: 'google/gemini-3.1-pro-preview',
@@ -226,15 +218,12 @@ const DEFS: ModelDef[] = [
     orPrice: [2.0, 12.0],
   },
   {
-    // Priced at the $3/$15 sticker rate — OpenRouter's $2/$10 introductory
-    // pricing ends 2026-08-31, and billing below our post-intro cost would
-    // erase the margin.
     id: 'anthropic/claude-sonnet-5',
     name: 'Claude Sonnet 5',
     provider: 'Anthropic',
     category: 'premium',
     contextLength: 1000000,
-    orPrice: [3.0, 15.0],
+    orPrice: [2.0, 10.0],
   },
   {
     id: 'x-ai/grok-4.5',
@@ -245,7 +234,7 @@ const DEFS: ModelDef[] = [
     orPrice: [2.0, 6.0],
   },
   {
-    id: 'qwen/qwen3.8-max',
+    id: 'qwen/qwen3.8-max-0902',
     name: 'Qwen3.8 Max',
     provider: 'Qwen',
     category: 'premium',

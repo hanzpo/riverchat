@@ -5,7 +5,7 @@ const MARKUP = 1.5;
 
 describe('FALLBACK_MODELS', () => {
   it('contains all expected models', () => {
-    expect(FALLBACK_MODELS.length).toBe(33);
+    expect(FALLBACK_MODELS.length).toBe(32);
   });
 
   it('every model has required fields', () => {
@@ -25,8 +25,8 @@ describe('FALLBACK_MODELS', () => {
     for (const model of FALLBACK_MODELS) {
       counts[model.category]++;
     }
-    expect(counts.budget).toBe(9);
-    expect(counts.standard).toBe(11);
+    expect(counts.budget).toBe(7);
+    expect(counts.standard).toBe(12);
     expect(counts.premium).toBe(8);
     expect(counts.frontier).toBe(5);
   });

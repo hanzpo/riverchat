@@ -6,7 +6,7 @@ import {
   toMicroDollarsPerMillion,
   planOutputBudget,
   userCostCentsFromUsd,
-  DEFAULT_MAX_OUTPUT_TOKENS,
+  OUTPUT_TOKEN_CAP,
   MIN_OUTPUT_TOKENS,
 } from './models.js';
 import { MARKUP_MULTIPLIER } from './tiers.js';
@@ -112,27 +112,27 @@ describe('calculateCostCents', () => {
   });
 
   it('computes exact known values (claude-sonnet-5, 1k prompt + 2k completion)', () => {
-    // our: 1000 * $3/M + 2000 * $15/M = $0.033 -> ceil(3.3c) = 4c
-    // user: 1000 * $4.5/M + 2000 * $22.5/M = $0.0495 -> ceil(4.95c) = 5c
+    // our: 1000 * $2/M + 2000 * $10/M = $0.022 -> ceil(2.2c) = 3c
+    // user: 1000 * $3/M + 2000 * $15/M = $0.033 -> ceil(3.3c) = 4c
     const { ourCostCents, userCostCents } = calculateCostCents(
       'anthropic/claude-sonnet-5',
       1000,
       2000
     );
-    expect(ourCostCents).toBe(4);
-    expect(userCostCents).toBe(5);
+    expect(ourCostCents).toBe(3);
+    expect(userCostCents).toBe(4);
   });
 
   it('computes exact integer-cent values without float drift (1M tokens)', () => {
-    // 1M prompt tokens of kimi-k2.6 (or $0.589/M, user $0.8835/M):
-    // our = 58.9c -> ceil 59c, user = 88.35c -> ceil 89c.
+    // 1M prompt tokens of amazon/nova-2-lite-v1 (or $0.33/M, user $0.495/M):
+    // our = 33c, user = 49.5c -> ceil 50c.
     const { ourCostCents, userCostCents } = calculateCostCents(
-      'moonshotai/kimi-k2.6',
+      'amazon/nova-2-lite-v1',
       1_000_000,
       0
     );
-    expect(ourCostCents).toBe(59);
-    expect(userCostCents).toBe(89);
+    expect(ourCostCents).toBe(33);
+    expect(userCostCents).toBe(50);
   });
 
   it('always charges the user at least our cost', () => {
@@ -169,9 +169,9 @@ describe('userCostCentsFromUsd', () => {
   });
 
   it('matches token math for the same usage', () => {
-    // claude-sonnet-5: 1000 * $3/M + 2000 * $15/M = $0.033
+    // claude-sonnet-5: 1000 * $2/M + 2000 * $10/M = $0.022
     const fromTokens = calculateCostCents('anthropic/claude-sonnet-5', 1000, 2000);
-    expect(userCostCentsFromUsd(0.033)).toBe(fromTokens.userCostCents);
+    expect(userCostCentsFromUsd(0.022)).toBe(fromTokens.userCostCents);
   });
 });
 
@@ -179,25 +179,29 @@ describe('planOutputBudget', () => {
   const sonnet = 'anthropic/claude-sonnet-5';
 
   it('uses the full output cap when the balance covers it', () => {
-    // prompt: 1000 * $4.5/M = 0.45c; cap: 16384 * $22.5/M = 36.864c -> 38c total
+    // prompt: 1000 * $3/M = 0.3c; cap: 65536 * $15/M = 98.304c -> 99c total
     expect(planOutputBudget(sonnet, 1000, 1000)).toEqual({
-      maxTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+      maxTokens: OUTPUT_TOKEN_CAP,
       promptCostCents: 1,
-      reserveCents: 38,
+      reserveCents: 99,
     });
   });
 
+  it("uses the model's own output limit when it is below the cap", () => {
+    expect(planOutputBudget('meta-llama/llama-4-scout', 1000, 1_000_000)?.maxTokens).toBe(16384);
+  });
+
   it('shrinks max_tokens to what the balance can pay for', () => {
-    // (10c - 0.45c) / 22.5e-4 c per token = 4244 tokens
+    // (10c - 0.3c) / 15e-4 c per token = 6466 tokens
     expect(planOutputBudget(sonnet, 1000, 10)).toEqual({
-      maxTokens: 4244,
+      maxTokens: 6466,
       promptCostCents: 1,
       reserveCents: 10,
     });
   });
 
   it('floors max_tokens at the minimum and reserves only the balance', () => {
-    expect(planOutputBudget(sonnet, 1000, 1)).toEqual({
+    expect(planOutputBudget(sonnet, 3000, 1)).toEqual({
       maxTokens: MIN_OUTPUT_TOKENS,
       promptCostCents: 1,
       reserveCents: 1,
@@ -205,9 +209,9 @@ describe('planOutputBudget', () => {
   });
 
   it('returns null when the balance does not cover the prompt', () => {
-    // 1M prompt tokens * $4.5/M = 450c
-    expect(planOutputBudget(sonnet, 1_000_000, 449)).toBeNull();
-    expect(planOutputBudget(sonnet, 1_000_000, 450)?.promptCostCents).toBe(450);
+    // 1M prompt tokens * $3/M = 300c
+    expect(planOutputBudget(sonnet, 1_000_000, 299)).toBeNull();
+    expect(planOutputBudget(sonnet, 1_000_000, 300)?.promptCostCents).toBe(300);
   });
 
   it('never reserves more than the balance and keeps max_tokens in range', () => {
@@ -218,7 +222,7 @@ describe('planOutputBudget', () => {
         expect(plan.reserveCents).toBeLessThanOrEqual(available);
         expect(plan.reserveCents).toBeGreaterThanOrEqual(1);
         expect(plan.maxTokens).toBeGreaterThanOrEqual(MIN_OUTPUT_TOKENS);
-        expect(plan.maxTokens).toBeLessThanOrEqual(DEFAULT_MAX_OUTPUT_TOKENS);
+        expect(plan.maxTokens).toBeLessThanOrEqual(Math.min(model.maxOutput, OUTPUT_TOKEN_CAP));
         if (plan.maxTokens > MIN_OUTPUT_TOKENS) {
           const cost = calculateCostCents(model.id, 2000, plan.maxTokens).userCostCents;
           expect(cost).toBeLessThanOrEqual(available);

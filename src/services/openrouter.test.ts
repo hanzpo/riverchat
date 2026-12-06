@@ -15,7 +15,7 @@ describe('filterModelsByTier', () => {
 
     expect(accessible.every((m) => m.category === 'budget')).toBe(true);
     expect(inaccessible.every((m) => m.category !== 'budget')).toBe(true);
-    expect(accessible.length).toBe(9); // 9 budget models
+    expect(accessible.length).toBe(7); // 7 budget models
   });
 
   it('pro tier can access budget, standard, and premium models', () => {
@@ -27,7 +27,7 @@ describe('filterModelsByTier', () => {
       true
     );
     expect(inaccessible.every((m) => m.category === 'frontier')).toBe(true);
-    expect(accessible.length).toBe(28); // 9 + 11 + 8
+    expect(accessible.length).toBe(27); // 7 + 12 + 8
     expect(inaccessible.length).toBe(5); // 5 frontier
   });
 
@@ -42,7 +42,7 @@ describe('filterModelsByTier', () => {
 describe('getAccessibleModels', () => {
   it('free tier returns only budget models', () => {
     const models = getAccessibleModels(FALLBACK_MODELS, 'free');
-    expect(models.length).toBe(9);
+    expect(models.length).toBe(7);
     expect(models.every((m) => m.category === 'budget')).toBe(true);
   });
 
@@ -86,8 +86,8 @@ describe('groupModelsByCategory', () => {
   it('groups models into correct categories', () => {
     const groups = groupModelsByCategory(FALLBACK_MODELS);
 
-    expect(groups.budget.length).toBe(9);
-    expect(groups.standard.length).toBe(11);
+    expect(groups.budget.length).toBe(7);
+    expect(groups.standard.length).toBe(12);
     expect(groups.premium.length).toBe(8);
     expect(groups.frontier.length).toBe(5);
   });

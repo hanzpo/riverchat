@@ -414,7 +414,10 @@ export default function ChatHistory({ layout = 'panel', onClose, onPopOut }: Pro
                           <button
                             className="btn-ghost"
                             disabled={isSending}
-                            onClick={() => void sendMessage('Continue', [message.model!], false)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void sendMessage('Continue', [message.model!], false);
+                            }}
                           >
                             Continue
                           </button>

@@ -5,7 +5,7 @@
 
 import type { User } from 'firebase/auth';
 import type { UserProfile } from './auth';
-import type { River, RiverMetadata, Settings } from '../types';
+import type { RiverMetadata, Settings } from '../types';
 
 const CACHE_KEYS = {
   AUTH_STATE: 'riverchat_auth_cache',
@@ -145,17 +145,8 @@ export class CacheService {
   /**
    * Cache rivers metadata (list of rivers without full node data)
    */
-  static cacheRiversMetadata(rivers: River[]): void {
-    // Store only metadata (id, name, dates) not full nodes
-    const metadata: RiverMetadata[] = rivers.map((r) => ({
-      id: r.id,
-      name: r.name,
-      createdAt: r.createdAt,
-      lastModified: r.lastModified,
-      rootNodeId: r.rootNodeId,
-      nodeCount: Object.keys(r.nodes || {}).length,
-    }));
-    this.setCache(CACHE_KEYS.RIVERS_METADATA, metadata, CACHE_TTL.RIVERS_METADATA);
+  static cacheRiversMetadata(rivers: RiverMetadata[]): void {
+    this.setCache(CACHE_KEYS.RIVERS_METADATA, rivers, CACHE_TTL.RIVERS_METADATA);
   }
 
   /**

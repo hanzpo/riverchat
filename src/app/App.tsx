@@ -95,17 +95,16 @@ async function boot() {
 const closeModal = (patch: Partial<UIState>) => () => setUI(patch);
 
 export default function App() {
-  const { currentRiver, selectedNodeId, settings, allRivers, isLoading, saveError } =
-    useRiverStore(
-      useShallow((s) => ({
-        currentRiver: s.currentRiver,
-        selectedNodeId: s.selectedNodeId,
-        settings: s.settings,
-        allRivers: s.allRivers,
-        isLoading: s.isLoading,
-        saveError: s.saveError,
-      }))
-    );
+  const { currentRiver, selectedNodeId, settings, allRivers, isLoading, saveError } = useRiverStore(
+    useShallow((s) => ({
+      currentRiver: s.currentRiver,
+      selectedNodeId: s.selectedNodeId,
+      settings: s.settings,
+      allRivers: s.allRivers,
+      isLoading: s.isLoading,
+      saveError: s.saveError,
+    }))
+  );
   const ui = useUIStore();
   const subscription = useSubscriptionStore(
     useShallow((s) => ({
@@ -145,9 +144,19 @@ export default function App() {
     }
   }, [riverId]);
 
+  const currentId = currentRiver?.id;
+  const currentName = currentRiver?.name;
+  const currentNodeCount = currentRiver ? Object.keys(currentRiver.nodes).length : 0;
+  const rivers = useMemo(
+    () =>
+      allRivers.map((r) =>
+        r.id === currentId ? { ...r, name: currentName ?? r.name, nodeCount: currentNodeCount } : r
+      ),
+    [allRivers, currentId, currentName, currentNodeCount]
+  );
   const totalMessageCount = useMemo(
-    () => allRivers.reduce((sum, r) => sum + Object.keys(r.nodes).length, 0),
-    [allRivers]
+    () => rivers.reduce((sum, r) => sum + r.nodeCount, 0),
+    [rivers]
   );
 
   const tip = activeTip(ui);
@@ -306,7 +315,7 @@ export default function App() {
         {ui.showRiverDashboard && (
           <RiverDashboard
             isOpen
-            rivers={allRivers}
+            rivers={rivers}
             activeRiverId={currentRiver?.id ?? null}
             isLoading={ui.isRiverOperationLoading}
             onCreate={(name: string) => void riverOps.create(name)}
@@ -351,9 +360,7 @@ export default function App() {
           />
         )}
 
-        {ui.showHelp && (
-          <KeyboardShortcutsModal isOpen onClose={closeModal({ showHelp: false })} />
-        )}
+        {ui.showHelp && <KeyboardShortcutsModal isOpen onClose={closeModal({ showHelp: false })} />}
 
         {ui.showChatModal && <ChatModal onClose={closeModal({ showChatModal: false })} />}
 

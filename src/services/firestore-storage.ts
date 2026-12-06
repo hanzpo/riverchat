@@ -4,14 +4,16 @@ import {
   getDoc,
   getDocs,
   setDoc,
+  updateDoc,
   deleteDoc,
   serverTimestamp,
   writeBatch,
+  type WriteBatch,
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { AuthService } from './auth';
 import { CacheService } from './cache';
-import type { River, Settings, RiverChatData } from '../types';
+import type { River, RiverMetadata, MessageNode, Settings, RiverChatData } from '../types';
 
 const STORAGE_KEY = 'riverchat_data';
 
@@ -54,39 +56,100 @@ function stripUndefined<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+const BATCH_LIMIT = 450;
+
+const savedNodes = new Map<string, Map<string, string>>();
+const saveQueues = new Map<string, Promise<unknown>>();
+
+function riverRef(uid: string, riverId: string) {
+  return doc(db, 'users', uid, 'rivers', riverId);
+}
+
+function nodesRef(uid: string, riverId: string) {
+  return collection(db, 'users', uid, 'rivers', riverId, 'nodes');
+}
+
+function toMetadata(river: River & { nodeCount?: number }): RiverMetadata {
+  return {
+    id: river.id,
+    name: river.name,
+    createdAt: river.createdAt,
+    lastModified: river.lastModified,
+    rootNodeId: river.rootNodeId ?? null,
+    nodeCount: river.nodeCount ?? Object.keys(river.nodes ?? {}).length,
+  };
+}
+
+async function commitInBatches(ops: Array<(batch: WriteBatch) => void>) {
+  for (let i = 0; i < ops.length; i += BATCH_LIMIT) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + BATCH_LIMIT)) op(batch);
+    await batch.commit();
+  }
+}
+
+function enqueue<T>(riverId: string, task: () => Promise<T>): Promise<T> {
+  const previous = saveQueues.get(riverId) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(task);
+  saveQueues.set(riverId, next);
+  return next;
+}
+
+async function storedNodeIds(uid: string, riverId: string): Promise<Map<string, string>> {
+  const snapshot = await getDocs(nodesRef(uid, riverId));
+  return new Map(snapshot.docs.map((d) => [d.id, '']));
+}
+
+async function writeRiver(uid: string, river: River): Promise<void> {
+  const { nodes, ...meta } = river;
+  const saved = savedNodes.get(river.id) ?? (await storedNodeIds(uid, river.id));
+  const next = new Map(Object.entries(nodes).map(([id, node]) => [id, JSON.stringify(node)]));
+  const ops: Array<(batch: WriteBatch) => void> = [];
+
+  for (const [id, json] of next) {
+    if (saved.get(id) !== json) {
+      ops.push((batch) => batch.set(doc(nodesRef(uid, river.id), id), nodes[id]!));
+    }
+  }
+  for (const id of saved.keys()) {
+    if (!next.has(id)) ops.push((batch) => batch.delete(doc(nodesRef(uid, river.id), id)));
+  }
+  ops.push((batch) =>
+    batch.set(riverRef(uid, river.id), {
+      ...meta,
+      nodeCount: next.size,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  await commitInBatches(ops);
+  savedNodes.set(river.id, next);
+}
+
 export class FirestoreStorageService {
-  static async getRivers(useCache: boolean = true): Promise<River[]> {
+  static async getRivers(useCache: boolean = true): Promise<RiverMetadata[]> {
     const user = await AuthService.getCurrentUserAsync();
 
     if (!user) {
-      return this.getLocalRivers();
+      return this.getLocalRivers().map(toMetadata);
     }
 
     if (useCache) {
       const cached = CacheService.getCachedRiversMetadata();
-      if (cached) {
-        return cached.map(({ nodeCount: _nodeCount, ...meta }) => ({ ...meta, nodes: {} }));
-      }
+      if (cached) return cached;
     }
 
     try {
-      const riversRef = collection(db, 'users', user.uid, 'rivers');
-      const snapshot = await getDocs(riversRef);
+      const snapshot = await getDocs(collection(db, 'users', user.uid, 'rivers'));
+      const rivers = snapshot.docs
+        .map((d) => toMetadata(d.data() as River))
+        .sort((a, b) => new Date(b.lastModified).getTime() - new Date(a.lastModified).getTime());
 
-      const rivers: River[] = [];
-      snapshot.forEach((doc) => {
-        rivers.push(doc.data() as River);
-      });
-
-      const sortedRivers = rivers.sort(
-        (a, b) => new Date(b.lastModified).getTime() - new Date(a.lastModified).getTime()
-      );
-
-      CacheService.cacheRiversMetadata(sortedRivers);
-      return sortedRivers;
+      CacheService.cacheRiversMetadata(rivers);
+      return rivers;
     } catch (error) {
       console.error('Error fetching rivers from Firestore:', error);
-      return this.getLocalRivers();
+      return this.getLocalRivers().map(toMetadata);
     }
   }
 
@@ -98,13 +161,24 @@ export class FirestoreStorageService {
     }
 
     try {
-      const riverRef = doc(db, 'users', user.uid, 'rivers', id);
-      const riverSnap = await getDoc(riverRef);
+      const riverSnap = await getDoc(riverRef(user.uid, id));
+      if (!riverSnap.exists()) return null;
 
-      if (riverSnap.exists()) {
-        return riverSnap.data() as River;
-      }
-      return null;
+      const data = riverSnap.data() as River & { nodeCount?: number; updatedAt?: unknown };
+      const { nodeCount: _nodeCount, updatedAt: _updatedAt, nodes: legacyNodes, ...meta } = data;
+
+      const nodeSnap = await getDocs(nodesRef(user.uid, id));
+      const stored: Record<string, MessageNode> = {};
+      for (const d of nodeSnap.docs) stored[d.id] = d.data() as MessageNode;
+      savedNodes.set(
+        id,
+        new Map(Object.entries(stored).map(([nodeId, node]) => [nodeId, JSON.stringify(node)]))
+      );
+      if (!legacyNodes) return { ...meta, nodes: stored };
+
+      const river: River = { ...meta, nodes: { ...stored, ...legacyNodes } };
+      await enqueue(id, () => writeRiver(user.uid, river));
+      return river;
     } catch (error) {
       console.error('Error fetching river from Firestore:', error);
       return this.getLocalRiver(id);
@@ -121,8 +195,7 @@ export class FirestoreStorageService {
     }
 
     try {
-      const riverRef = doc(db, 'users', user.uid, 'rivers', river.id);
-      await setDoc(riverRef, { ...river, updatedAt: serverTimestamp() });
+      await enqueue(river.id, () => writeRiver(user.uid, river));
     } catch (error) {
       console.error('Error saving river to Firestore:', error);
       this.saveLocalRiver(river);
@@ -144,11 +217,34 @@ export class FirestoreStorageService {
     }
 
     try {
-      const riverRef = doc(db, 'users', user.uid, 'rivers', id);
-      await deleteDoc(riverRef);
+      await enqueue(id, async () => {
+        const nodeSnap = await getDocs(nodesRef(user.uid, id));
+        await commitInBatches(nodeSnap.docs.map((d) => (batch) => batch.delete(d.ref)));
+        await deleteDoc(riverRef(user.uid, id));
+        savedNodes.delete(id);
+      });
     } catch (error) {
       console.error('Error deleting river from Firestore:', error);
       this.deleteLocalRiver(id);
+    } finally {
+      CacheService.clearRiversMetadata();
+    }
+  }
+
+  static async renameRiver(id: string, name: string): Promise<void> {
+    const user = await AuthService.getCurrentUserAsync();
+    const lastModified = new Date().toISOString();
+
+    if (!user) {
+      const river = this.getLocalRiver(id);
+      if (river) this.saveLocalRiver({ ...river, name, lastModified });
+      return;
+    }
+
+    try {
+      await enqueue(id, () =>
+        updateDoc(riverRef(user.uid, id), { name, lastModified, updatedAt: serverTimestamp() })
+      );
     } finally {
       CacheService.clearRiversMetadata();
     }

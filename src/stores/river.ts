@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
-import type { River, MessageNode, LLMModel, Settings } from '../types';
+import type { River, RiverMetadata, MessageNode, LLMModel, Settings } from '../types';
 import { DEFAULT_MODEL_ID } from '../types';
 import { FirestoreStorageService, defaultSettings } from '../services/firestore-storage';
 import { LLMAPIService } from '../services/llm-api';
@@ -89,7 +89,7 @@ interface RiverState {
   currentRiver: River | null;
   settings: Settings;
   selectedNodeId: string | null;
-  allRivers: River[];
+  allRivers: RiverMetadata[];
   isLoading: boolean;
   isInitializing: boolean;
   saveError: string | null;
@@ -239,7 +239,7 @@ export const useRiverStore = create<RiverState>()(
 
       async deleteRiver(riverId) {
         const river = get().allRivers.find((r) => r.id === riverId);
-        const nodeCount = river ? Object.keys(river.nodes).length : 0;
+        const nodeCount = river?.nodeCount ?? 0;
 
         await FirestoreStorageService.deleteRiver(riverId);
         if (get().currentRiver?.id === riverId) {
@@ -266,9 +266,7 @@ export const useRiverStore = create<RiverState>()(
           saveRiverDebounced.cancel();
           await FirestoreStorageService.saveRiver(get().currentRiver!);
         } else {
-          const river = await FirestoreStorageService.getRiver(riverId);
-          if (!river) return;
-          await FirestoreStorageService.saveRiver({ ...river, name: newName });
+          await FirestoreStorageService.renameRiver(riverId, newName);
         }
         await get().refreshRivers(true);
       },

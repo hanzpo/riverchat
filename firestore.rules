@@ -44,10 +44,9 @@ service cloud.firestore {
         ]);
       allow delete: if false; // Prevent deletion through client
 
-      // User's rivers (conversation threads)
-      // Shape validation matches the client's River type (src/types/index.ts):
-      // type checks only on the top-level fields, kept permissive so existing
-      // writes (which add updatedAt/migratedAt timestamps) keep working.
+      // User's rivers (conversation threads). Messages live in the nodes
+      // subcollection, one document each; rivers saved before that keep a
+      // nodes map until the client moves them on load.
       match /rivers/{riverId} {
         function isValidRiver(river) {
           return river.id == riverId
@@ -55,7 +54,8 @@ service cloud.firestore {
             && river.name.size() <= 1000
             && river.createdAt is string
             && river.lastModified is string
-            && river.nodes is map
+            && (!('nodes' in river) || river.nodes is map)
+            && (!('nodeCount' in river) || river.nodeCount is int)
             && (!('rootNodeId' in river)
               || river.rootNodeId == null
               || river.rootNodeId is string);
@@ -64,6 +64,18 @@ service cloud.firestore {
         allow create: if isOwner(userId) && isValidRiver(request.resource.data);
         allow update: if isOwner(userId) && isValidRiver(request.resource.data);
         allow delete: if isOwner(userId);
+
+        match /nodes/{nodeId} {
+          function isValidNode(node) {
+            return node.id == nodeId
+              && node.type in ['user', 'ai']
+              && node.content is string
+              && (node.parentId == null || node.parentId is string);
+          }
+          allow read: if isOwner(userId);
+          allow create, update: if isOwner(userId) && isValidNode(request.resource.data);
+          allow delete: if isOwner(userId);
+        }
       }
 
       // User's settings

@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, PencilSimple, Trash, X } from '@phosphor-icons/react';
-import type { River } from '../types';
+import type { RiverMetadata } from '../types';
 import ConfirmationModal from './ConfirmationModal';
 import { useModalA11y } from '../hooks/useModalA11y';
 import './RiverDashboard.css';
 
 interface RiverDashboardProps {
   isOpen: boolean;
-  rivers: River[];
+  rivers: RiverMetadata[];
   activeRiverId: string | null;
   isLoading?: boolean;
   onCreate?: (name: string) => void;
@@ -39,10 +39,6 @@ function formatDate(dateString: string, now: number): string {
   return date.toLocaleDateString();
 }
 
-function getNodeCount(river: River): number {
-  if (!river.nodes || typeof river.nodes !== 'object') return 0;
-  return Object.keys(river.nodes).length;
-}
 
 export default function RiverDashboard(props: RiverDashboardProps) {
   if (!props.isOpen) return null;
@@ -103,7 +99,7 @@ function RiverDashboardDialog({
     setEditingRiverName(name);
   }
 
-  function handleRenameRiver(river: River) {
+  function handleRenameRiver(river: RiverMetadata) {
     editingIdRef.current = river.id;
     setEditingRiverId(river.id);
     setRenameName(river.name);
@@ -187,7 +183,7 @@ function RiverDashboardDialog({
 
           <div className="flex-1 overflow-y-auto -mx-2 min-h-0">
             {sortedRivers.map((river) => {
-              const nodeCount = getNodeCount(river);
+              const nodeCount = river.nodeCount;
               return (
                 <div
                   key={river.id}

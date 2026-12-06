@@ -1,19 +1,16 @@
 import { CaretDown, Keyboard, GearSix } from '@phosphor-icons/react';
-import type { ChatPanelUser } from '../stores/ui';
 import './AppHeader.css';
 
 interface Props {
   riverName: string | null;
-  currentUser: ChatPanelUser | null;
-  isAuthenticating: boolean;
+  showSignIn: boolean;
   onShowRivers: () => void;
-  onShowHelp: () => void;
+  onShowShortcuts: () => void;
   onShowSettings: () => void;
-  onShowAuth: () => void;
+  onSignIn: () => void;
 }
 
 export default function AppHeader(props: Props) {
-  const { currentUser, isAuthenticating } = props;
   return (
     <header className="app-header fixed top-3 left-3 z-50">
       <span className="app-name">RiverChat</span>
@@ -23,19 +20,15 @@ export default function AppHeader(props: Props) {
         <CaretDown size={12} />
       </button>
       <span className="app-divider" />
-      <button className="icon-btn" title="Keyboard shortcuts" onClick={props.onShowHelp}>
+      <button className="icon-btn" title="Keyboard shortcuts" aria-label="Keyboard shortcuts" onClick={props.onShowShortcuts}>
         <Keyboard size={16} />
       </button>
-      <button className="icon-btn" title="Settings (Ctrl+,)" onClick={props.onShowSettings}>
+      <button className="icon-btn" title="Settings (Ctrl+,)" aria-label="Settings" onClick={props.onShowSettings}>
         <GearSix size={16} />
       </button>
-      {(!currentUser || currentUser.isAnonymous || isAuthenticating) && (
-        <button
-          className="btn-primary auth-btn"
-          disabled={isAuthenticating}
-          onClick={props.onShowAuth}
-        >
-          {isAuthenticating ? 'Signing in' : currentUser?.isAnonymous ? 'Sign up' : 'Sign in'}
+      {props.showSignIn && (
+        <button className="btn-primary auth-btn" onClick={props.onSignIn}>
+          Sign in
         </button>
       )}
     </header>

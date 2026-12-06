@@ -87,7 +87,7 @@ body {
  * z-index scale: 10 panel chrome, 50 header and canvas buttons, 80 auth banner,
  * 100 credit banner and settings, 150 zero-balance backdrop, 200 modals,
  * 300 context menus, 400 dropdowns, 450 upgrade popovers, 500 tips,
- * 600 highlight popover, 700 loading overlay, 800 toasts.
+ * 600 highlight popover, 800 toasts.
  */
 
 .btn-material {
@@ -218,20 +218,8 @@ body {
   border-radius: 10px;
 }
 
-.card-material-hover {
-  transition:
-    background-color 0.12s var(--ease-in-out),
-    border-color 0.12s var(--ease-in-out);
-}
-
-.card-material-hover:hover {
-  background: var(--color-background-elevated);
-  border-color: var(--color-border-light);
-}
-
 .input-material,
-.textarea-material,
-.select-material {
+.textarea-material {
   background: var(--color-background-secondary);
   border: 1px solid var(--color-border);
   border-radius: 8px;
@@ -253,24 +241,18 @@ body {
   line-height: 1.5;
 }
 
-.select-material {
-  cursor: pointer;
-}
-
 .input-material::placeholder,
 .textarea-material::placeholder {
   color: var(--color-text-tertiary);
 }
 
 .input-material:hover,
-.textarea-material:hover,
-.select-material:hover {
+.textarea-material:hover {
   border-color: var(--color-border-light);
 }
 
 .input-material:focus,
-.textarea-material:focus,
-.select-material:focus {
+.textarea-material:focus {
   border-color: var(--color-primary);
 }
 
@@ -309,8 +291,12 @@ body {
 
 .context-menu-item {
   display: flex;
+  width: 100%;
   align-items: center;
   gap: 10px;
+  border: 0;
+  background: none;
+  text-align: left;
   padding: 7px 10px;
   border-radius: 6px;
   cursor: pointer;

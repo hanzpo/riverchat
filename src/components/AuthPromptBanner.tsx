@@ -1,25 +1,17 @@
-import { useState } from 'react';
 import { X } from '@phosphor-icons/react';
 import './AuthPromptBanner.css';
 
 interface AuthPromptBannerProps {
-  visible: boolean;
   message: string;
-  onSignUp?: () => void;
+  onSignIn: () => void;
+  onDismiss: () => void;
 }
 
-export default function AuthPromptBanner({ visible, message, onSignUp }: AuthPromptBannerProps) {
-  const [dismissed, setDismissed] = useState(false);
-
-  if (!visible || dismissed) return null;
-
+export default function AuthPromptBanner({ message, onSignIn, onDismiss }: AuthPromptBannerProps) {
   return (
-    <div
-      role="status"
-      className="apb-banner fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] max-w-md"
-    >
+    <div role="status" className="apb-banner fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] max-w-md">
       <span className="text-[13px] flex-1">{message}</span>
-      <button type="button" className="btn-primary shrink-0" onClick={() => onSignUp?.()}>
+      <button type="button" className="btn-primary shrink-0" onClick={onSignIn}>
         Sign in
       </button>
       <button
@@ -27,7 +19,7 @@ export default function AuthPromptBanner({ visible, message, onSignUp }: AuthPro
         className="icon-btn shrink-0"
         style={{ width: 26, height: 26 }}
         aria-label="Dismiss"
-        onClick={() => setDismissed(true)}
+        onClick={onDismiss}
       >
         <X size={14} />
       </button>

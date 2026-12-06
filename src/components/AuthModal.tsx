@@ -1,20 +1,17 @@
-import { useRef, useState } from 'react';
-import { AuthService } from '../services/auth';
-import { FirestoreStorageService } from '../services/firestore-storage';
-import { auth } from '../config/firebase';
-import { useModalA11y } from '../hooks/useModalA11y';
+import { useState } from 'react';
+import { SignInError } from '../services/auth';
+import { signInWithGoogle } from '../app/actions';
+import Dialog from './Dialog';
+
+type Step =
+  | { kind: 'choose'; error: string | null }
+  | { kind: 'conflict' }
+  | { kind: 'busy'; from: 'choose' | 'conflict' };
 
 interface AuthModalProps {
-  isOpen: boolean;
-  riverCount?: number;
-  messageCount?: number;
-  onClose?: () => void;
-  onAuthenticated?: () => void;
-}
-
-export default function AuthModal(props: AuthModalProps) {
-  if (!props.isOpen) return null;
-  return <AuthDialog {...props} />;
+  isAnonymous: boolean;
+  riverCount: number;
+  onClose: () => void;
 }
 
 function GoogleLogo() {
@@ -46,152 +43,94 @@ function GoogleLogo() {
   );
 }
 
-function AuthDialog({ riverCount = 0, onClose, onAuthenticated }: AuthModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
-  useModalA11y(true, modalRef);
+export default function AuthModal({ isAnonymous, riverCount, onClose }: AuthModalProps) {
+  const [step, setStep] = useState<Step>({ kind: 'choose', error: null });
+  const busy = step.kind === 'busy';
+  const onConflict = step.kind === 'conflict' || (busy && step.from === 'conflict');
 
-  const [errorMessage, setErrorMessage] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [showAccountConflict, setShowAccountConflict] = useState(false);
-  const isAnonymous = auth.currentUser?.isAnonymous ?? false;
-
-  let description = 'Pick up where you left off.';
-  if (isAnonymous) {
-    description =
-      riverCount > 0
-        ? `Link Google to keep your ${riverCount} conversation${riverCount === 1 ? '' : 's'} and credits on any device.`
-        : 'Link Google to keep your chats and credits on any device.';
-  }
-
-  async function handleGoogleSignIn(forceSignIn = false) {
-    if (isLoading) return;
-
-    setErrorMessage('');
-    if (!forceSignIn) setShowAccountConflict(false);
-    setIsLoading(true);
-
+  async function signIn(useExistingAccount: boolean) {
+    setStep({ kind: 'busy', from: useExistingAccount ? 'conflict' : 'choose' });
     try {
-      await AuthService.signInWithGoogle(forceSignIn);
-
-      if (!forceSignIn) {
-        try {
-          await FirestoreStorageService.migrateLocalDataToFirestore();
-        } catch (migrationError) {
-          console.error('Migration error:', migrationError);
-        }
-      }
-
-      onAuthenticated?.();
-      onClose?.();
+      await signInWithGoogle(useExistingAccount);
     } catch (error) {
-      const code = (error as { code?: string } | null)?.code;
-      if (code === 'auth/credential-already-in-use') {
-        setShowAccountConflict(true);
-      } else {
-        const message = error instanceof Error ? error.message : 'An error occurred';
-        const userClosedPopup =
-          message.includes('cancelled') || message.includes('closed the popup');
-        setErrorMessage(userClosedPopup ? '' : message);
-      }
-    } finally {
-      setIsLoading(false);
+      const kind = error instanceof SignInError ? error.kind : 'failed';
+      if (kind === 'conflict') setStep({ kind: 'conflict' });
+      else
+        setStep({
+          kind: 'choose',
+          error: kind === 'cancelled' ? null : (error as Error).message || 'Sign-in failed.',
+        });
     }
   }
 
-  return (
-    <div
-      className="modal-backdrop z-[200]"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose?.();
-      }}
-    >
-      <div
-        ref={modalRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="auth-modal-title"
-        aria-describedby="auth-modal-description"
-        className="modal-content w-[380px] p-6"
+  if (onConflict) {
+    return (
+      <Dialog
+        title="You already have an account"
+        description="Signing in opens that account. Chats from this session do not carry over."
+        width={380}
+        onClose={onClose}
       >
-        {showAccountConflict ? (
-          <>
-            <h2 id="auth-modal-title" className="text-base font-semibold mb-1">
-              You already have an account
-            </h2>
-            <p
-              id="auth-modal-description"
-              className="text-[13px] mb-5"
-              style={{ color: 'var(--color-text-secondary)' }}
-            >
-              Signing in loads that account. Chats from this session won&apos;t carry over.
-            </p>
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                className="btn-primary w-full"
-                style={{ padding: '8px 12px' }}
-                disabled={isLoading}
-                onClick={() => handleGoogleSignIn(true)}
-              >
-                {isLoading ? 'Signing in...' : 'Sign in to existing account'}
-              </button>
-              <button
-                type="button"
-                className="btn-ghost w-full"
-                disabled={isLoading}
-                onClick={() => setShowAccountConflict(false)}
-              >
-                Use a different Google account
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <h2 id="auth-modal-title" className="text-base font-semibold mb-1">
-              {isAnonymous ? 'Keep your conversations' : 'Sign in'}
-            </h2>
-            <p
-              id="auth-modal-description"
-              className="text-[13px] mb-5"
-              style={{ color: 'var(--color-text-secondary)' }}
-            >
-              {description}
-            </p>
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            className="btn-primary w-full"
+            style={{ padding: '8px 12px' }}
+            disabled={busy}
+            onClick={() => void signIn(true)}
+          >
+            {busy ? 'Signing in' : 'Open that account'}
+          </button>
+          <button
+            type="button"
+            className="btn-ghost w-full"
+            disabled={busy}
+            onClick={() => setStep({ kind: 'choose', error: null })}
+          >
+            Use another Google account
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
 
-            {errorMessage && (
-              <p
-                role="alert"
-                className="mb-4 rounded-lg px-3 py-2 text-[13px]"
-                style={{ background: 'var(--color-error-bg)', color: 'var(--color-error)' }}
-              >
-                {errorMessage}
-              </p>
-            )}
+  const description = !isAnonymous
+    ? 'Pick up where you left off.'
+    : riverCount > 0
+      ? `Link Google to keep your ${riverCount} ${riverCount === 1 ? 'river' : 'rivers'} and credits on any device.`
+      : 'Link Google to keep your chats and credits on any device.';
 
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                className="btn-material w-full"
-                style={{ padding: '8px 12px', gap: 10 }}
-                disabled={isLoading}
-                onClick={() => handleGoogleSignIn()}
-              >
-                <GoogleLogo />
-                {isLoading ? 'Signing in...' : 'Continue with Google'}
-              </button>
-              <button
-                type="button"
-                className="btn-ghost w-full"
-                disabled={isLoading}
-                onClick={() => onClose?.()}
-              >
-                {isAnonymous ? 'Not now' : 'Cancel'}
-              </button>
-            </div>
-          </>
-        )}
+  return (
+    <Dialog
+      title={isAnonymous ? 'Keep your conversations' : 'Sign in'}
+      description={description}
+      width={380}
+      onClose={onClose}
+    >
+      {step.kind === 'choose' && step.error && (
+        <p
+          role="alert"
+          className="mb-4 rounded-lg px-3 py-2 text-[13px]"
+          style={{ background: 'var(--color-error-bg)', color: 'var(--color-error)' }}
+        >
+          {step.error}
+        </p>
+      )}
+      <div className="flex flex-col gap-2">
+        <button
+          type="button"
+          className="btn-material w-full"
+          style={{ padding: '8px 12px', gap: 10 }}
+          disabled={busy}
+          onClick={() => void signIn(false)}
+        >
+          <GoogleLogo />
+          {busy ? 'Signing in' : 'Continue with Google'}
+        </button>
+        <button type="button" className="btn-ghost w-full" disabled={busy} onClick={onClose}>
+          Not now
+        </button>
       </div>
-    </div>
+    </Dialog>
   );
 }

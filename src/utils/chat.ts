@@ -1,6 +1,5 @@
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
-import type { MessageNode } from '../types';
 
 marked.setOptions({ breaks: true, gfm: true });
 
@@ -48,10 +47,4 @@ export function formatTime(timestamp: number): string {
     day: 'numeric',
     year: date.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
   });
-}
-
-export function getBranchCount(nodeId: string, allNodes?: Record<string, MessageNode>): number {
-  if (!allNodes) return 0;
-  return Object.values(allNodes).filter((node) => node.branchMetadata?.sourceNodeId === nodeId)
-    .length;
 }

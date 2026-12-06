@@ -26,15 +26,7 @@ vi.mock('../config/firebase', async () => {
 
 vi.mock('./auth', () => ({
   AuthService: {
-    getCurrentUserAsync: async () => (fb.auth as import('firebase/auth').Auth).currentUser,
-  },
-}));
-
-vi.mock('./cache', () => ({
-  CacheService: {
-    getCachedRiversMetadata: () => null,
-    cacheRiversMetadata: () => {},
-    clearRiversMetadata: () => {},
+    currentUser: async () => (fb.auth as import('firebase/auth').Auth).currentUser,
   },
 }));
 
@@ -126,7 +118,7 @@ describe.skipIf(!emulator)('FirestoreStorageService on the emulator', () => {
 
   it('renames without touching messages and lists metadata', async () => {
     await FirestoreStorageService.renameRiver('r1', 'Renamed');
-    const list = await FirestoreStorageService.getRivers(false);
+    const list = await FirestoreStorageService.getRivers();
     const r1 = list.find((r) => r.id === 'r1')!;
     expect(r1).toMatchObject({ name: 'Renamed', nodeCount: 2 });
     expect('nodes' in r1).toBe(false);

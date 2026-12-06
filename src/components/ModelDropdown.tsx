@@ -1,33 +1,31 @@
-import { useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { CaretDown, Check, Lock as LockIcon } from '@phosphor-icons/react';
-import type { LLMModel, ModelCategory } from '../types';
-import { CATEGORY_ORDER, CATEGORY_LABELS, CATEGORY_MIN_TIER } from '../types';
-import { useSubscriptionStore, canAccessCategory } from '../stores/subscription';
+import type { LLMModel } from '../types';
+import {
+  CATEGORY_ORDER,
+  CATEGORY_LABELS,
+  CATEGORY_MIN_TIER,
+  TIER_CONFIGS,
+  tierCanAccessCategory,
+} from '../../functions/src/config/tiers';
+import { MODELS, findModel } from '../config/models';
+import { useSubscriptionStore, type PaidTier } from '../stores/subscription';
 import { analytics } from '../lib/analytics';
-import { sortModels } from '../config/models';
-import UpgradePopover from './UpgradePopover';
+import { upgrade } from '../app/actions';
+import UpgradePopover, { type UpgradeOffer } from './UpgradePopover';
 import './ModelDropdown.css';
 
 interface ModelDropdownProps {
-  selectedModelId: string | null;
-  availableModels: LLMModel[];
-  onSelect?: (modelId: string) => void;
-}
-
-interface UpgradePopoverState {
-  visible: boolean;
-  position: { top: number; left: number };
-  title: string;
-  description: string;
-  targetTier: 'pro' | 'max';
+  selectedModelId: string;
+  onSelect: (modelId: string) => void;
 }
 
 const MENU_MAX_HEIGHT = 360;
 const MENU_WIDTH = 280;
 const VIEWPORT_MARGIN = 8;
 
-function computeMenuStyle(rect: DOMRect): CSSProperties {
+function menuStyleFor(rect: DOMRect): CSSProperties {
   const spaceBelow = window.innerHeight - rect.bottom - VIEWPORT_MARGIN;
   const spaceAbove = rect.top - VIEWPORT_MARGIN;
   const left = Math.max(
@@ -41,137 +39,91 @@ function computeMenuStyle(rect: DOMRect): CSSProperties {
     : { bottom: window.innerHeight - rect.top + 4, left, maxHeight };
 }
 
-export default function ModelDropdown({
-  selectedModelId,
-  availableModels,
-  onSelect,
-}: ModelDropdownProps) {
+type Popup = { kind: 'closed' } | { kind: 'menu'; style: CSSProperties } | { kind: 'upgrade'; offer: UpgradeOffer };
+
+export default function ModelDropdown({ selectedModelId, onSelect }: ModelDropdownProps) {
   const tier = useSubscriptionStore((s) => s.tier);
-  const dropdownRef = useRef<HTMLDivElement>(null);
-  const [isOpen, setIsOpen] = useState(false);
-  const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
-  const [upgradePopover, setUpgradePopover] = useState<UpgradePopoverState>({
-    visible: false,
-    position: { top: 0, left: 0 },
-    title: '',
-    description: '',
-    targetTier: 'pro',
-  });
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [popup, setPopup] = useState<Popup>({ kind: 'closed' });
+  const close = () => setPopup({ kind: 'closed' });
 
-  const sortedModels = useMemo(() => sortModels([...availableModels]), [availableModels]);
-
-  const selectedModelName = selectedModelId
-    ? (availableModels.find((m) => m.id === selectedModelId)?.name ?? selectedModelId)
-    : 'Select model';
-
-  function modelsInCategory(cat: ModelCategory): LLMModel[] {
-    return sortedModels.filter((m) => m.category === cat);
+  function toggle() {
+    if (popup.kind === 'menu' || !triggerRef.current) return close();
+    setPopup({ kind: 'menu', style: menuStyleFor(triggerRef.current.getBoundingClientRect()) });
   }
 
-  function toggleOpen() {
-    if (!isOpen && dropdownRef.current) {
-      setMenuStyle(computeMenuStyle(dropdownRef.current.getBoundingClientRect()));
-    }
-    setIsOpen(!isOpen);
-  }
-
-  function selectModel(modelId: string) {
-    onSelect?.(modelId);
-    setIsOpen(false);
-  }
-
-  function showUpgradeForModel(model: LLMModel, event: MouseEvent<HTMLButtonElement>) {
+  function offerUpgrade(model: LLMModel, event: MouseEvent<HTMLButtonElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
-    const targetTier = CATEGORY_MIN_TIER[model.category] as 'pro' | 'max';
-    setUpgradePopover({
-      visible: true,
-      position: { top: rect.top, left: rect.right + 8 },
-      title: `Unlock ${model.name}`,
-      description: `${CATEGORY_LABELS[model.category]} models need a ${targetTier === 'max' ? 'Max' : 'Pro'} plan.`,
-      targetTier,
+    const target = CATEGORY_MIN_TIER[model.category] as PaidTier;
+    setPopup({
+      kind: 'upgrade',
+      offer: {
+        position: { top: rect.top, left: rect.right + 8 },
+        title: `Unlock ${model.name}`,
+        description: `${CATEGORY_LABELS[model.category]} models need the ${TIER_CONFIGS[target].name} plan.`,
+        tier: target,
+      },
     });
-    setIsOpen(false);
     analytics.capture('upgrade_prompt_shown', {
       source: 'model_dropdown',
       model: model.id,
-      target_tier: targetTier,
+      target_tier: target,
     });
-  }
-
-  async function handleUpgrade(targetTier: 'pro' | 'max') {
-    setUpgradePopover((p) => ({ ...p, visible: false }));
-    analytics.capture('upgrade_prompt_clicked', {
-      source: 'model_dropdown',
-      target_tier: targetTier,
-    });
-    try {
-      await useSubscriptionStore.getState().upgradeToTier(targetTier);
-    } catch (error) {
-      console.error('Failed to start checkout:', error);
-    }
   }
 
   return (
-    <div ref={dropdownRef} className="relative">
+    <div className="relative">
       <button
+        ref={triggerRef}
         type="button"
         className="md-trigger"
         aria-haspopup="menu"
-        aria-expanded={isOpen}
-        onClick={toggleOpen}
+        aria-expanded={popup.kind === 'menu'}
+        onClick={toggle}
       >
-        <span className="truncate max-w-[160px]">{selectedModelName}</span>
+        <span className="truncate max-w-[160px]">{findModel(selectedModelId)?.name ?? selectedModelId}</span>
         <CaretDown
           size={10}
           weight="bold"
-          className={`shrink-0 transition-transform${isOpen ? ' rotate-180' : ''}`}
+          className={`shrink-0 transition-transform${popup.kind === 'menu' ? ' rotate-180' : ''}`}
         />
       </button>
 
-      {isOpen &&
+      {popup.kind === 'menu' &&
         createPortal(
           <>
-            <div className="fixed inset-0 z-[400]" onClick={() => setIsOpen(false)} />
-            <div
-              role="menu"
-              className="md-menu fixed z-[400] w-[280px] overflow-y-auto"
-              style={menuStyle}
-            >
-              {CATEGORY_ORDER.map((cat) => {
-                const models = modelsInCategory(cat);
-                if (models.length === 0) return null;
-                const accessible = canAccessCategory(tier, cat);
+            <div className="fixed inset-0 z-[400]" onClick={close} />
+            <div role="menu" className="md-menu fixed z-[400] w-[280px] overflow-y-auto" style={popup.style}>
+              {CATEGORY_ORDER.map((category) => {
+                const accessible = tierCanAccessCategory(tier, category);
                 return (
-                  <div key={cat}>
+                  <div key={category}>
                     <div className="context-menu-item-header flex items-center gap-2">
-                      {CATEGORY_LABELS[cat]}
+                      {CATEGORY_LABELS[category]}
                       {!accessible && (
                         <span className="md-lock-pill">
                           <LockIcon size={10} />
-                          {CATEGORY_MIN_TIER[cat] === 'pro' ? 'Pro' : 'Max'}
+                          {TIER_CONFIGS[CATEGORY_MIN_TIER[category]].name}
                         </span>
                       )}
                     </div>
-                    {models.map((model) => (
+                    {MODELS.filter((m) => m.category === category).map((model) => (
                       <button
                         key={model.id}
                         type="button"
                         role="menuitem"
                         className={`md-item${accessible ? '' : ' md-item-locked'}`}
-                        onClick={(e) =>
-                          accessible ? selectModel(model.id) : showUpgradeForModel(model, e)
-                        }
+                        onClick={(e) => {
+                          if (!accessible) return offerUpgrade(model, e);
+                          onSelect(model.id);
+                          close();
+                        }}
                       >
                         <div className="min-w-0">
-                          <div
-                            className={`text-[13px] truncate${model.id === selectedModelId ? ' font-medium' : ''}`}
-                          >
+                          <div className={`text-[13px] truncate${model.id === selectedModelId ? ' font-medium' : ''}`}>
                             {model.name}
                           </div>
-                          <div
-                            className="text-xs truncate"
-                            style={{ color: 'var(--color-text-tertiary)' }}
-                          >
+                          <div className="text-xs truncate" style={{ color: 'var(--color-text-tertiary)' }}>
                             {model.provider}
                           </div>
                         </div>
@@ -186,15 +138,13 @@ export default function ModelDropdown({
           document.body
         )}
 
-      <UpgradePopover
-        visible={upgradePopover.visible}
-        position={upgradePopover.position}
-        title={upgradePopover.title}
-        description={upgradePopover.description}
-        targetTier={upgradePopover.targetTier}
-        onClose={() => setUpgradePopover((p) => ({ ...p, visible: false }))}
-        onUpgrade={handleUpgrade}
-      />
+      {popup.kind === 'upgrade' && (
+        <UpgradePopover
+          offer={popup.offer}
+          onClose={close}
+          onUpgrade={(target) => upgrade(target, 'model_dropdown')}
+        />
+      )}
     </div>
   );
 }

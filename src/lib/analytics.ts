@@ -88,12 +88,7 @@ export const analytics = {
   setUserProperties(properties: Props) {
     if (isInitialized) posthog.setPersonProperties(properties);
   },
-  getFeatureFlag(flagKey: string): string | boolean | undefined {
-    return isInitialized ? posthog.getFeatureFlag(flagKey) : undefined;
-  },
 };
-
-export type Analytics = typeof analytics;
 
 export function captureException(error: unknown, context?: Props) {
   if (!isInitialized) return;

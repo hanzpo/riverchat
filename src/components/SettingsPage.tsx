@@ -1,28 +1,27 @@
-import { useMemo, useState } from 'react';
-import { ArrowLeft, ArrowsClockwise, Lock as LockIcon, SignOut } from '@phosphor-icons/react';
-import type { Settings, LLMModel, ModelCategory, SubscriptionTier } from '../types';
-import { CATEGORY_ORDER, CATEGORY_LABELS, CATEGORY_MIN_TIER } from '../types';
+import { useState } from 'react';
+import { ArrowLeft, Lock as LockIcon, SignOut } from '@phosphor-icons/react';
+import type { SubscriptionTier } from '../types';
 import {
-  useSubscriptionStore,
-  canAccessCategory,
-  formatCents,
-  daysUntil,
-} from '../stores/subscription';
-import { sortModels } from '../config/models';
+  CATEGORY_ORDER,
+  CATEGORY_LABELS,
+  CATEGORY_MIN_TIER,
+  TIER_CONFIGS,
+  TIER_ORDER,
+  allowedCategories,
+  tierCanAccessCategory,
+} from '../../functions/src/config/tiers';
+import { MODELS } from '../config/models';
+import { useSubscriptionStore, formatCents, daysUntil, type PaidTier } from '../stores/subscription';
+import type { ChatPanelUser } from '../stores/ui';
+import { showToast } from '../stores/ui';
 import './SettingsPage.css';
 
 interface SettingsPageProps {
-  settings: Settings;
-  currentUser?: {
-    uid: string;
-    email: string | null;
-    displayName: string | null;
-    isAnonymous?: boolean;
-  } | null;
-  isAuthenticating?: boolean;
-  onSave?: (settings: Settings) => void;
-  onClose?: () => void;
-  onLogout?: () => void;
+  currentUser: ChatPanelUser | null;
+  signingOut: boolean;
+  onClose: () => void;
+  onSignIn: () => void;
+  onLogout: () => void;
 }
 
 type TabId = 'plan' | 'models' | 'account' | 'credits';
@@ -41,178 +40,92 @@ const CREDITS: Array<{ name: string; url: string; license: string }> = [
   { name: 'Immer', url: 'https://immerjs.github.io/immer', license: 'MIT' },
   { name: 'Phosphor Icons', url: 'https://phosphoricons.com', license: 'MIT' },
   { name: 'Marked', url: 'https://marked.js.org', license: 'MIT' },
-  {
-    name: 'DOMPurify',
-    url: 'https://github.com/cure53/DOMPurify',
-    license: 'MPL-2.0 or Apache-2.0',
-  },
+  { name: 'DOMPurify', url: 'https://github.com/cure53/DOMPurify', license: 'MPL-2.0 or Apache-2.0' },
   { name: 'Tailwind CSS', url: 'https://tailwindcss.com', license: 'MIT' },
   { name: 'Firebase', url: 'https://firebase.google.com', license: 'Apache-2.0' },
 ];
 
-const PLANS: Array<{ id: SubscriptionTier; name: string; price: string; features: string[] }> = [
-  {
-    id: 'free',
-    name: 'Free',
-    price: '$0',
-    features: ['$2 in credits each month', 'Budget models', '2 models per prompt'],
-  },
-  {
-    id: 'pro',
-    name: 'Pro',
-    price: '$20',
-    features: [
-      '$20 in credits each month',
-      'Budget, standard and premium models',
-      '5 models per prompt',
-      'Web search',
-    ],
-  },
-  {
-    id: 'max',
-    name: 'Max',
-    price: '$100',
-    features: [
-      '$120 in credits each month',
-      'All models, including frontier',
-      'Unlimited models per prompt',
-      'Web search',
-    ],
-  },
-];
-
-const TIER_RANK: Record<SubscriptionTier, number> = { free: 0, pro: 1, max: 2 };
-const TIER_MONTHLY_CREDITS: Record<SubscriptionTier, number> = { free: 200, pro: 2000, max: 12000 };
 const MIN_TOPUP_DOLLARS = 5;
 const MAX_TOPUP_DOLLARS = 500;
 const PRESET_TOPUPS = [500, 1000, 2000];
 
-function canUpgrade(current: SubscriptionTier, target: SubscriptionTier): target is 'pro' | 'max' {
-  return target !== 'free' && TIER_RANK[target] > TIER_RANK[current];
-}
+type Checkout = { kind: 'idle' } | { kind: 'plan'; tier: PaidTier } | { kind: 'topup' };
 
-function nextTierFor(tier: SubscriptionTier): SubscriptionTier | null {
-  if (tier === 'free') return 'pro';
-  if (tier === 'pro') return 'max';
-  return null;
+function planFeatures(tier: SubscriptionTier): string[] {
+  const config = TIER_CONFIGS[tier];
+  const categories = allowedCategories(tier).map((c) => CATEGORY_LABELS[c].toLowerCase());
+  return [
+    `${formatCents(config.monthlyCredits).replace('.00', '')} in credits each month`,
+    tier === 'max' ? 'All models' : `${categories.join(', ')} models`.replace(/^./, (c) => c.toUpperCase()),
+    Number.isFinite(config.maxModelsPerPrompt)
+      ? `${config.maxModelsPerPrompt} models per prompt`
+      : 'Any number of models per prompt',
+    ...(config.webSearchEnabled ? ['Web search'] : []),
+  ];
 }
 
 function formatContextLength(length: number): string {
-  if (length >= 1000000) return `${(length / 1000000).toFixed(1)}M`;
-  if (length >= 1000) return `${(length / 1000).toFixed(0)}K`;
-  return length.toString();
+  if (length >= 1_000_000) return `${(length / 1_000_000).toFixed(1).replace('.0', '')}M`;
+  return `${Math.round(length / 1000)}K`;
 }
 
-function formatPrice(price: number): string {
-  if (price === 0) return '0';
-  if (price < 0.01) return price.toFixed(4);
-  return price.toFixed(2);
-}
-
-function formatLastRefresh(lastRefresh: number | undefined, now: number): string {
-  if (!lastRefresh) return 'never';
-  const diff = now - lastRefresh;
-  if (diff < 60000) return 'just now';
-  if (diff < 3600000) return `${Math.floor(diff / 60000)} min ago`;
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
-  return new Date(lastRefresh).toLocaleDateString();
-}
+const formatPrice = (price: number) => (price < 0.01 ? price.toFixed(4) : price.toFixed(2));
 
 function parseTopup(value: string): number | null {
-  if (value.trim() === '') return null;
   const amount = Number(value);
-  if (!Number.isFinite(amount) || amount < MIN_TOPUP_DOLLARS || amount > MAX_TOPUP_DOLLARS) {
-    return null;
-  }
-  return amount;
+  if (!value.trim() || !Number.isFinite(amount)) return null;
+  return amount >= MIN_TOPUP_DOLLARS && amount <= MAX_TOPUP_DOLLARS ? amount : null;
 }
 
 export default function SettingsPage({
-  settings,
   currentUser,
-  isAuthenticating = false,
-  onSave,
+  signingOut,
   onClose,
+  onSignIn,
   onLogout,
 }: SettingsPageProps) {
   const tier = useSubscriptionStore((s) => s.tier);
   const subscriptionCredits = useSubscriptionStore((s) => s.subscriptionCredits);
   const prepaidCredits = useSubscriptionStore((s) => s.prepaidCredits);
   const currentPeriodEnd = useSubscriptionStore((s) => s.currentPeriodEnd);
-  const availableModels = useSubscriptionStore((s) => s.availableModels);
 
   const [activeTab, setActiveTab] = useState<TabId>('plan');
-  const [upgradingTier, setUpgradingTier] = useState<'pro' | 'max' | null>(null);
-  const [isBuyingCredits, setIsBuyingCredits] = useState(false);
+  const [checkout, setCheckout] = useState<Checkout>({ kind: 'idle' });
   const [customTopupAmount, setCustomTopupAmount] = useState('');
-  const [isRefreshingModels, setIsRefreshingModels] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
 
-  const sortedModels = useMemo(() => sortModels([...availableModels]), [availableModels]);
-
-  const tierLabel = PLANS.find((p) => p.id === tier)?.name ?? 'Free';
-  const nextTier = nextTierFor(tier);
   const daysUntilReset = daysUntil(currentPeriodEnd);
   const customTopup = parseTopup(customTopupAmount);
-  const monthlyMax = TIER_MONTHLY_CREDITS[tier] || TIER_MONTHLY_CREDITS.free;
-  const progressPct = Math.max(0, Math.min(100, (subscriptionCredits / monthlyMax) * 100));
+  const progressPct = Math.max(
+    0,
+    Math.min(100, (subscriptionCredits / TIER_CONFIGS[tier].monthlyCredits) * 100)
+  );
+  const nextTier = TIER_ORDER[TIER_ORDER.indexOf(tier) + 1];
+  const busy = checkout.kind !== 'idle';
 
-  function modelsInCategory(cat: ModelCategory): LLMModel[] {
-    return sortedModels.filter((m) => m.category === cat);
-  }
-
-  async function handleRefreshModels() {
-    if (isRefreshingModels) return;
-    setIsRefreshingModels(true);
+  async function startCheckout(next: Checkout, run: () => Promise<void>, failure: string) {
+    if (busy) return;
+    setCheckout(next);
     try {
-      await useSubscriptionStore.getState().refreshModels();
-      const refreshedAt = Date.now();
-      setNow(refreshedAt);
-      onSave?.({ ...settings, lastModelRefresh: refreshedAt });
+      await run();
     } catch (error) {
-      console.error('[SettingsPage] Failed to refresh models:', error);
-      alert('Failed to refresh models. Please check your connection and try again.');
+      console.error(failure, error);
+      showToast(failure, 'error');
     } finally {
-      setIsRefreshingModels(false);
+      setCheckout({ kind: 'idle' });
     }
   }
 
-  async function handleUpgrade(target: 'pro' | 'max') {
-    setUpgradingTier(target);
-    try {
-      await useSubscriptionStore.getState().upgradeToTier(target);
-    } catch (error) {
-      console.error('Failed to start checkout:', error);
-      alert('Failed to start checkout. Please try again.');
-    } finally {
-      setUpgradingTier(null);
-    }
-  }
+  const store = () => useSubscriptionStore.getState();
+  const upgradeTo = (target: PaidTier) =>
+    startCheckout({ kind: 'plan', tier: target }, () => store().upgradeToTier(target), 'Could not start checkout');
+  const buyCredits = (amountCents: number) =>
+    startCheckout({ kind: 'topup' }, () => store().buyCredits(amountCents), 'Could not start the payment');
 
-  async function handleBuyCredits(amountCents: number) {
-    if (isBuyingCredits) return;
-    setIsBuyingCredits(true);
+  async function manageBilling() {
     try {
-      await useSubscriptionStore.getState().buyCredits(amountCents);
-    } catch (error) {
-      console.error('Failed to start top-up:', error);
-      alert('Failed to start top-up. Please try again.');
-    } finally {
-      setIsBuyingCredits(false);
-    }
-  }
-
-  async function handleCustomTopup() {
-    if (customTopup === null) return;
-    await handleBuyCredits(Math.round(customTopup * 100));
-  }
-
-  async function handleManageBilling() {
-    try {
-      await useSubscriptionStore.getState().openBillingPortal();
-    } catch (error) {
-      console.error('Failed to open billing portal:', error);
-      alert('Failed to open billing portal. Please try again.');
+      await store().openBillingPortal();
+    } catch {
+      showToast('Could not open billing', 'error');
     }
   }
 
@@ -220,20 +133,14 @@ export default function SettingsPage({
     <div className="fixed inset-0 flex z-[100]" style={{ background: 'var(--color-background)' }}>
       <nav
         className="w-56 shrink-0 flex flex-col gap-4 p-3 border-r"
-        style={{
-          borderColor: 'var(--color-border)',
-          background: 'var(--color-background-secondary)',
-        }}
+        style={{ borderColor: 'var(--color-border)', background: 'var(--color-background-secondary)' }}
       >
-        <button type="button" className="btn-ghost self-start" onClick={() => onClose?.()}>
+        <button type="button" className="btn-ghost self-start" onClick={onClose}>
           <ArrowLeft size={14} />
           Back
         </button>
         <div className="flex flex-col gap-0.5">
-          <h2
-            className="px-3 pb-1 text-xs font-medium"
-            style={{ color: 'var(--color-text-tertiary)' }}
-          >
+          <h2 className="px-3 pb-1 text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>
             Settings
           </h2>
           {TABS.map((tab) => (
@@ -257,10 +164,10 @@ export default function SettingsPage({
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
                   <h2 className="sp-section-title">Plan</h2>
-                  <span className="sp-pill">{tierLabel}</span>
+                  <span className="sp-pill">{TIER_CONFIGS[tier].name}</span>
                 </div>
                 {tier !== 'free' && (
-                  <button type="button" className="btn-material" onClick={handleManageBilling}>
+                  <button type="button" className="btn-material" onClick={manageBilling}>
                     Manage billing
                   </button>
                 )}
@@ -273,21 +180,18 @@ export default function SettingsPage({
                       Monthly credits
                     </span>
                     <span className="text-[13px] font-medium tabular-nums">
-                      ${formatCents(subscriptionCredits)}
+                      {formatCents(subscriptionCredits)}
                     </span>
                   </div>
-                  <div
-                    className="h-1.5 rounded-full"
-                    style={{ background: 'var(--color-background-hover)' }}
-                  >
+                  <div className="h-1.5 rounded-full" style={{ background: 'var(--color-background-hover)' }}>
                     <div
                       className="h-1.5 rounded-full"
                       style={{ background: 'var(--color-primary)', width: `${progressPct}%` }}
-                    ></div>
+                    />
                   </div>
                   {daysUntilReset !== null && (
                     <div className="text-xs mt-1.5" style={{ color: 'var(--color-text-tertiary)' }}>
-                      Resets in {daysUntilReset} day{daysUntilReset !== 1 ? 's' : ''}
+                      Resets in {daysUntilReset} {daysUntilReset === 1 ? 'day' : 'days'}
                     </div>
                   )}
                 </div>
@@ -296,9 +200,7 @@ export default function SettingsPage({
                   <span className="text-[13px]" style={{ color: 'var(--color-text-secondary)' }}>
                     Prepaid credits
                   </span>
-                  <span className="text-[13px] font-medium tabular-nums">
-                    ${formatCents(prepaidCredits)}
-                  </span>
+                  <span className="text-[13px] font-medium tabular-nums">{formatCents(prepaidCredits)}</span>
                 </div>
 
                 <div
@@ -307,7 +209,7 @@ export default function SettingsPage({
                 >
                   <span className="text-[13px] font-medium">Total</span>
                   <span className="text-base font-semibold tabular-nums">
-                    ${formatCents(subscriptionCredits + prepaidCredits)}
+                    {formatCents(subscriptionCredits + prepaidCredits)}
                   </span>
                 </div>
               </div>
@@ -316,45 +218,41 @@ export default function SettingsPage({
             <section>
               <h2 className="sp-section-title mb-4">Plans</h2>
               <div className="grid grid-cols-3 gap-3">
-                {PLANS.map((plan) => {
-                  const planId = plan.id;
+                {TIER_ORDER.map((planId) => {
+                  const plan = TIER_CONFIGS[planId];
+                  const isCurrent = tier === planId;
+                  const canUpgrade = TIER_ORDER.indexOf(planId) > TIER_ORDER.indexOf(tier);
                   return (
                     <div
                       key={planId}
                       className="card-material p-4 flex flex-col"
-                      style={
-                        tier === planId ? { borderColor: 'var(--color-border-strong)' } : undefined
-                      }
+                      style={isCurrent ? { borderColor: 'var(--color-border-strong)' } : undefined}
                     >
                       <div className="flex items-center justify-between mb-1">
                         <span className="text-[13px] font-semibold">{plan.name}</span>
-                        {tier === planId && <span className="sp-pill">Current</span>}
+                        {isCurrent && <span className="sp-pill">Current</span>}
                       </div>
                       <div className="text-xl font-semibold mb-3 tabular-nums">
-                        {plan.price}
-                        <span
-                          className="text-xs font-normal"
-                          style={{ color: 'var(--color-text-tertiary)' }}
-                        >
+                        {formatCents(plan.priceCents).replace('.00', '')}
+                        <span className="text-xs font-normal" style={{ color: 'var(--color-text-tertiary)' }}>
                           /mo
                         </span>
                       </div>
-                      <ul
-                        className="flex flex-col gap-1.5 text-xs mb-4"
-                        style={{ color: 'var(--color-text-secondary)' }}
-                      >
-                        {plan.features.map((feature) => (
+                      <ul className="flex flex-col gap-1.5 text-xs mb-4" style={{ color: 'var(--color-text-secondary)' }}>
+                        {planFeatures(planId).map((feature) => (
                           <li key={feature}>{feature}</li>
                         ))}
                       </ul>
-                      {canUpgrade(tier, planId) && (
+                      {canUpgrade && planId !== 'free' && (
                         <button
                           type="button"
                           className={`mt-auto w-full ${planId === nextTier ? 'btn-primary' : 'btn-material'}`}
-                          disabled={upgradingTier !== null}
-                          onClick={() => handleUpgrade(planId)}
+                          disabled={busy}
+                          onClick={() => void upgradeTo(planId)}
                         >
-                          {upgradingTier === planId ? 'Redirecting...' : `Upgrade to ${plan.name}`}
+                          {checkout.kind === 'plan' && checkout.tier === planId
+                            ? 'Opening checkout'
+                            : `Upgrade to ${plan.name}`}
                         </button>
                       )}
                     </div>
@@ -366,9 +264,13 @@ export default function SettingsPage({
             <section>
               <h2 className="sp-section-title mb-1">Buy credits</h2>
               <p className="text-xs mb-4" style={{ color: 'var(--color-text-tertiary)' }}>
-                Prepaid credits never expire. They are used after your monthly credits run out.
+                Prepaid credits do not expire. They are used after your monthly credits run out.
               </p>
-              {tier !== 'free' ? (
+              {tier === 'free' ? (
+                <p className="text-[13px]" style={{ color: 'var(--color-text-secondary)' }}>
+                  Upgrade to Pro or Max to buy prepaid credits.
+                </p>
+              ) : (
                 <>
                   <div className="flex gap-2 mb-2">
                     {PRESET_TOPUPS.map((amount) => (
@@ -376,10 +278,10 @@ export default function SettingsPage({
                         key={amount}
                         type="button"
                         className="btn-material flex-1"
-                        disabled={isBuyingCredits}
-                        onClick={() => handleBuyCredits(amount)}
+                        disabled={busy}
+                        onClick={() => void buyCredits(amount)}
                       >
-                        ${amount / 100}
+                        {formatCents(amount).replace('.00', '')}
                       </button>
                     ))}
                   </div>
@@ -392,24 +294,20 @@ export default function SettingsPage({
                       placeholder={`Other amount, $${MIN_TOPUP_DOLLARS} to $${MAX_TOPUP_DOLLARS}`}
                       className="input-material flex-1"
                       onChange={(e) => setCustomTopupAmount(e.target.value)}
-                      onKeyUp={(e) => {
-                        if (e.key === 'Enter') void handleCustomTopup();
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && customTopup !== null) void buyCredits(Math.round(customTopup * 100));
                       }}
                     />
                     <button
                       type="button"
                       className="btn-material"
-                      disabled={isBuyingCredits || customTopup === null}
-                      onClick={handleCustomTopup}
+                      disabled={busy || customTopup === null}
+                      onClick={() => customTopup !== null && void buyCredits(Math.round(customTopup * 100))}
                     >
                       Buy
                     </button>
                   </div>
                 </>
-              ) : (
-                <p className="text-[13px]" style={{ color: 'var(--color-text-secondary)' }}>
-                  Upgrade to Pro or Max to buy prepaid credits.
-                </p>
               )}
             </section>
           </div>
@@ -417,54 +315,29 @@ export default function SettingsPage({
 
         {activeTab === 'models' && (
           <div className="max-w-3xl px-10 py-8">
-            <div className="flex items-center justify-between mb-6">
-              <div className="flex items-baseline gap-2">
-                <h2 className="sp-section-title">Models</h2>
-                <span
-                  className="text-xs tabular-nums"
-                  style={{ color: 'var(--color-text-tertiary)' }}
-                >
-                  {availableModels.length}
-                </span>
-              </div>
-              <div className="flex items-center gap-3">
-                {settings.lastModelRefresh ? (
-                  <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                    Updated {formatLastRefresh(settings.lastModelRefresh, now)}
-                  </span>
-                ) : null}
-                <button
-                  type="button"
-                  className="btn-material"
-                  disabled={isRefreshingModels}
-                  onClick={handleRefreshModels}
-                >
-                  {isRefreshingModels ? (
-                    <span className="spinner"></span>
-                  ) : (
-                    <ArrowsClockwise size={14} />
-                  )}
-                  Refresh
-                </button>
-              </div>
+            <div className="flex items-baseline gap-2 mb-6">
+              <h2 className="sp-section-title">Models</h2>
+              <span className="text-xs tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>
+                {MODELS.length}
+              </span>
             </div>
 
-            {CATEGORY_ORDER.map((cat) => {
-              const accessible = canAccessCategory(tier, cat);
+            {CATEGORY_ORDER.map((category) => {
+              const accessible = tierCanAccessCategory(tier, category);
               return (
-                <section key={cat} className="mb-8">
+                <section key={category} className="mb-8">
                   <div className="flex items-center gap-2 mb-3">
-                    <h3 className="text-[13px] font-semibold">{CATEGORY_LABELS[cat]}</h3>
+                    <h3 className="text-[13px] font-semibold">{CATEGORY_LABELS[category]}</h3>
                     {!accessible && (
                       <span className="sp-pill">
                         <LockIcon size={11} />
-                        {CATEGORY_MIN_TIER[cat] === 'pro' ? 'Pro' : 'Max'}
+                        {TIER_CONFIGS[CATEGORY_MIN_TIER[category]].name}
                       </span>
                     )}
                   </div>
 
                   <div className={`grid grid-cols-2 gap-2${accessible ? '' : ' opacity-50'}`}>
-                    {modelsInCategory(cat).map((model) => (
+                    {MODELS.filter((m) => m.category === category).map((model) => (
                       <div key={model.id} className="card-material p-3">
                         <div className="text-[13px] font-medium truncate">{model.name}</div>
                         <div
@@ -473,8 +346,7 @@ export default function SettingsPage({
                         >
                           <span className="truncate">{model.provider}</span>
                           <span className="shrink-0 tabular-nums">
-                            {formatContextLength(model.contextLength)} · $
-                            {formatPrice(model.pricing.prompt)} / $
+                            {formatContextLength(model.contextLength)} · ${formatPrice(model.pricing.prompt)} / $
                             {formatPrice(model.pricing.completion)} per 1M
                           </span>
                         </div>
@@ -495,7 +367,7 @@ export default function SettingsPage({
                 <div className="card-material mb-4">
                   <div className="sp-account-row">
                     <span style={{ color: 'var(--color-text-secondary)' }}>Email</span>
-                    <span>{currentUser.email || 'Not available'}</span>
+                    <span>{currentUser.email}</span>
                   </div>
                   {currentUser.displayName && (
                     <div className="sp-account-row">
@@ -504,22 +376,19 @@ export default function SettingsPage({
                     </div>
                   )}
                 </div>
-                <button
-                  type="button"
-                  className="btn-material"
-                  disabled={isAuthenticating}
-                  onClick={() => onLogout?.()}
-                >
+                <button type="button" className="btn-material" disabled={signingOut} onClick={onLogout}>
                   <SignOut size={14} />
-                  {isAuthenticating ? 'Signing out...' : 'Sign out'}
+                  {signingOut ? 'Signing out' : 'Sign out'}
                 </button>
               </>
             ) : (
-              <div className="card-material p-4">
-                <p className="text-[13px] font-medium mb-1">Not signed in</p>
-                <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                  Sign in with Google to sync your chats across devices.
+              <div className="card-material p-4 flex items-center justify-between gap-4">
+                <p className="text-[13px]" style={{ color: 'var(--color-text-secondary)' }}>
+                  Sign in with Google to keep your rivers on every device.
                 </p>
+                <button type="button" className="btn-primary shrink-0" onClick={onSignIn}>
+                  Sign in
+                </button>
               </div>
             )}
           </div>
@@ -531,12 +400,7 @@ export default function SettingsPage({
             <div className="card-material">
               {CREDITS.map((credit) => (
                 <div key={credit.name} className="sp-account-row">
-                  <a
-                    className="sp-credit-link"
-                    href={credit.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
+                  <a className="sp-credit-link" href={credit.url} target="_blank" rel="noopener noreferrer">
                     {credit.name}
                   </a>
                   <span style={{ color: 'var(--color-text-tertiary)' }}>{credit.license}</span>

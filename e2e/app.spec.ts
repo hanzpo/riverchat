@@ -34,11 +34,11 @@ async function start(page: Page, { skipOnboarding = true } = {}) {
   });
   await mockStream(page);
   await page.goto('/');
-  await page.waitForSelector('[data-initialized]', { timeout: 20000 });
   if (skipOnboarding) {
     await page.getByRole('button', { name: /^Skip/ }).click();
     await expect(page.getByPlaceholder('Ask anything')).toHaveCount(0);
   }
+  await page.waitForSelector('[data-booted]', { timeout: 20000 });
   return errors;
 }
 
@@ -60,13 +60,25 @@ async function fit(page: Page) {
 test.use({ viewport: { width: 1440, height: 900 } });
 test.describe.configure({ timeout: 90000 });
 
+test('first visit opens straight into onboarding', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByPlaceholder('Ask anything')).toBeVisible({ timeout: 3000 });
+  await expect(page.locator('.app-header')).toBeVisible();
+  await page.waitForSelector('[data-booted]', { timeout: 20000 });
+  await page.reload();
+  await page.waitForSelector('[data-booted]', { timeout: 20000 });
+  await expect(page.getByPlaceholder('Ask anything')).toHaveCount(0);
+  await expect(composer(page)).toBeVisible();
+});
+
 test('loads the app shell without errors', async ({ page }) => {
   const errors = await start(page);
   await expect(page.locator('.app-header')).toContainText('RiverChat');
-  await expect(page.locator('.river-switch')).toContainText('My First River');
+  await expect(page.locator('.river-switch')).toContainText('Rivers');
+  await expect(page.locator('.chat-title')).toHaveText('New thread');
   await expect(page.getByRole('button', { name: 'Keyboard shortcuts' })).toBeVisible();
   await expect(page.locator('.react-flow__controls')).toBeVisible();
-  await expect(page.locator('.react-flow__minimap')).toBeVisible();
+  await expect(page.locator('.react-flow__minimap')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -78,6 +90,7 @@ test('onboarding sends the first message', async ({ page }) => {
   await first.press('Enter');
   await expect(nodes(page)).toHaveCount(2);
   await expect(first).toHaveCount(0);
+  await expect(page.locator('.river-name')).toHaveText('Hi from onboarding');
 });
 
 test('chat: send, branch from selection, edit, regenerate and delete', async ({ page }) => {
@@ -141,9 +154,9 @@ test('threads, full screen and shortcuts', async ({ page }) => {
   await page.keyboard.press('Escape');
   await page.mouse.click(300, 700);
   await page.keyboard.press('Control+k');
-  await expect(page.getByRole('button', { name: 'Create river' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Rivers' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: 'Create river' })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Rivers' })).toHaveCount(0);
 
   await page.keyboard.press('Control+m');
   await expect(page.locator('.react-flow__minimap')).toHaveCount(0);
@@ -151,7 +164,7 @@ test('threads, full screen and shortcuts', async ({ page }) => {
   await expect(page.locator('.react-flow__minimap')).toBeVisible();
 
   await page.keyboard.press('Control+a');
-  await expect(page.locator('.toast')).toContainText('Selected 4 messages');
+  await expect(page.locator('.river-node.is-selected')).toHaveCount(4);
 });
 
 test('graph: right-drag selects nodes and Delete asks first', async ({ page }) => {
@@ -209,12 +222,14 @@ test('rivers: create, open, rename and delete', async ({ page }) => {
   await page.locator('.river-switch').click();
   const dialog = page.getByRole('dialog');
   await dialog.getByPlaceholder('New river name').fill('Second river');
-  await dialog.getByRole('button', { name: 'Create river' }).click();
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(page.locator('.river-name')).toHaveText('Second river');
   await expect(nodes(page)).toHaveCount(0);
 
-  await dialog.getByText('My First River').click();
-  await expect(page.locator('.river-name')).toHaveText('My First River');
+  await page.locator('.river-switch').click();
+  await dialog.getByText('Keep me').click();
+  await expect(page.locator('.river-name')).toHaveText('Keep me');
   await expect(nodes(page)).toHaveCount(2);
 
   await page.locator('.river-switch').click();
@@ -225,13 +240,13 @@ test('rivers: create, open, rename and delete', async ({ page }) => {
   await input.fill('Renamed river');
   await input.press('Enter');
   await expect(row('Renamed river')).toHaveCount(1);
-  await expect(row('My First River')).toHaveCount(1);
+  await expect(row('Keep me')).toHaveCount(1);
 
   await row('Renamed river').hover();
   await row('Renamed river').getByRole('button', { name: 'Delete' }).click();
   await page.getByRole('button', { name: 'Delete', exact: true }).last().click();
   await expect(row('Renamed river')).toHaveCount(0);
-  await expect(row('My First River')).toHaveCount(1);
+  await expect(row('Keep me')).toHaveCount(1);
 });
 
 test('settings and help dialogs', async ({ page }) => {
@@ -267,7 +282,7 @@ test('river and node positions survive a reload', async ({ page }) => {
   const moved = await userNode.getAttribute('style');
   await page.waitForTimeout(2500);
   await page.reload();
-  await page.waitForSelector('[data-initialized]', { timeout: 20000 });
+  await page.waitForSelector('[data-booted]', { timeout: 20000 });
   await expect(nodes(page)).toHaveCount(2);
   const transform = (style: string | null) => style?.match(/transform:[^;]+/)?.[0];
   expect(transform(moved)).not.toBe('transform: translate(0px, 0px)');

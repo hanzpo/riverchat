@@ -1,61 +1,66 @@
-import type { KeyboardEvent, MouseEvent, Ref } from 'react';
+import { useLayoutEffect, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
 import { ArrowBendDownRight, X, Globe, Plus, ArrowsClockwise, ArrowUp } from '@phosphor-icons/react';
-import type { MessageNode, LLMModel } from '../types';
+import type { MessageNode } from '../types';
 import ModelDropdown from './ModelDropdown';
 import './ChatInputArea.css';
 
+export type ComposerMode = { kind: 'compose' } | { kind: 'resend'; message: MessageNode };
+
 interface Props {
-  textareaRef: Ref<HTMLTextAreaElement | null>;
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  mode: ComposerMode;
   value: string;
   onChange: (value: string) => void;
-  compact?: boolean;
-  resendMode: boolean;
-  selectedUserMessage: MessageNode | null;
-  selectedModelIds: string[];
-  availableModels: LLMModel[];
-  maxModelsPerPrompt: number;
-  webSearchEnabled: boolean;
-  canEnableWebSearch: boolean;
-  canSend: boolean;
+  compact: boolean;
+  modelIds: string[];
+  maxModels: number;
+  webSearchOn: boolean;
+  canUseWebSearch: boolean;
   isSending: boolean;
-  branchContextText: string;
+  quote: string | null;
   onWebSearchClick: (event: MouseEvent<HTMLButtonElement>) => void;
   onModelSelect: (index: number, modelId: string) => void;
   onAddModel: () => void;
   onRemoveModel: (index: number) => void;
   onSend: () => void;
   onResend: () => void;
-  onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
-  onClearBranchContext: () => void;
+  onClearQuote: () => void;
 }
 
-export default function ChatInputArea({ textareaRef, ...props }: Props) {
-  const {
-    selectedModelIds,
-    webSearchEnabled,
-    canEnableWebSearch,
-    isSending,
-    resendMode,
-    selectedUserMessage,
-    branchContextText,
-  } = props;
-  const webSearchOn = webSearchEnabled && canEnableWebSearch;
-  const showResend = resendMode && !!selectedUserMessage;
+const MAX_INPUT_HEIGHT = 200;
+
+export default function ChatInputArea(props: Props) {
+  const { textareaRef, mode, value, modelIds, isSending, quote } = props;
+  const multiple = modelIds.length > 1;
+
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, MAX_INPUT_HEIGHT)}px`;
+  }, [value, mode.kind, textareaRef]);
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    props.onSend();
+  }
 
   return (
     <div className={`composer${props.compact ? ' is-compact' : ''}`}>
-      {showResend ? (
-        <div className="composer-resend">{selectedUserMessage.content}</div>
+      {mode.kind === 'resend' ? (
+        <div className="composer-resend">{mode.message.content}</div>
       ) : (
         <>
-          {branchContextText && (
+          {quote && (
             <div className="composer-context">
               <ArrowBendDownRight size={14} className="shrink-0 mt-0.5" />
-              <span className="composer-context-text">{branchContextText}</span>
+              <span className="composer-context-text">{quote}</span>
               <button
                 className="icon-btn composer-context-clear"
                 title="Remove selected text"
-                onClick={props.onClearBranchContext}
+                aria-label="Remove selected text"
+                onClick={props.onClearQuote}
               >
                 <X size={12} />
               </button>
@@ -63,12 +68,12 @@ export default function ChatInputArea({ textareaRef, ...props }: Props) {
           )}
           <textarea
             ref={textareaRef}
-            value={props.value}
+            value={value}
             onChange={(e) => props.onChange(e.target.value)}
-            onKeyDown={props.onKeyDown}
+            onKeyDown={onKeyDown}
             data-chat-input
             className="composer-input"
-            placeholder={branchContextText ? 'Ask about the selected text' : 'Message'}
+            placeholder={quote ? 'Ask about the selected text' : 'Message'}
             rows={1}
           />
         </>
@@ -76,14 +81,15 @@ export default function ChatInputArea({ textareaRef, ...props }: Props) {
 
       <div className="composer-bar">
         <button
-          className={`icon-btn${webSearchOn ? ' is-on' : ''}`}
-          aria-pressed={webSearchOn}
+          className={`icon-btn${props.webSearchOn ? ' is-on' : ''}`}
+          aria-pressed={props.webSearchOn}
+          aria-label="Web search"
           title={
-            canEnableWebSearch
-              ? webSearchEnabled
+            !props.canUseWebSearch
+              ? 'Web search needs Pro'
+              : props.webSearchOn
                 ? 'Web search on'
                 : 'Web search off'
-              : 'Web search needs Pro'
           }
           onClick={props.onWebSearchClick}
         >
@@ -91,17 +97,14 @@ export default function ChatInputArea({ textareaRef, ...props }: Props) {
         </button>
 
         <div className="composer-models">
-          {selectedModelIds.map((modelId, index) => (
+          {modelIds.map((modelId, index) => (
             <div key={index} className="composer-model">
-              <ModelDropdown
-                selectedModelId={modelId}
-                availableModels={props.availableModels}
-                onSelect={(id: string) => props.onModelSelect(index, id)}
-              />
-              {selectedModelIds.length > 1 && (
+              <ModelDropdown selectedModelId={modelId} onSelect={(id) => props.onModelSelect(index, id)} />
+              {multiple && (
                 <button
                   className="composer-model-remove"
                   title="Remove model"
+                  aria-label="Remove model"
                   onClick={() => props.onRemoveModel(index)}
                 >
                   <X size={10} />
@@ -109,10 +112,11 @@ export default function ChatInputArea({ textareaRef, ...props }: Props) {
               )}
             </div>
           ))}
-          {selectedModelIds.length < props.maxModelsPerPrompt && (
+          {modelIds.length < props.maxModels && (
             <button
               className="icon-btn composer-add"
               title="Compare with another model"
+              aria-label="Compare with another model"
               onClick={props.onAddModel}
             >
               <Plus size={14} />
@@ -120,40 +124,25 @@ export default function ChatInputArea({ textareaRef, ...props }: Props) {
           )}
         </div>
 
-        {showResend ? (
+        {mode.kind === 'resend' ? (
           <button
             className="btn-primary composer-resend-btn"
-            disabled={selectedModelIds.length === 0 || isSending}
-            title={
-              selectedModelIds.length > 1
-                ? `Send again to ${selectedModelIds.length} models`
-                : 'Send again'
-            }
+            disabled={isSending}
+            title={multiple ? `Send again to ${modelIds.length} models` : 'Send again'}
             onClick={props.onResend}
           >
-            {isSending ? (
-              <span className="spinner spinner-light" />
-            ) : (
-              <ArrowsClockwise size={14} />
-            )}
+            {isSending ? <span className="spinner spinner-light" /> : <ArrowsClockwise size={14} />}
             Send again
           </button>
         ) : (
           <button
             className="composer-send"
-            disabled={
-              !props.value.trim() || !props.canSend || selectedModelIds.length === 0 || isSending
-            }
-            title={
-              selectedModelIds.length > 1 ? `Send to ${selectedModelIds.length} models` : 'Send'
-            }
+            aria-label="Send"
+            disabled={!value.trim() || isSending}
+            title={multiple ? `Send to ${modelIds.length} models` : 'Send'}
             onClick={props.onSend}
           >
-            {isSending ? (
-              <span className="spinner spinner-light" />
-            ) : (
-              <ArrowUp size={16} weight="bold" />
-            )}
+            {isSending ? <span className="spinner spinner-light" /> : <ArrowUp size={16} weight="bold" />}
           </button>
         )}
       </div>

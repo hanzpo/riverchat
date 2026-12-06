@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { MouseEvent as ReactMouseEvent } from 'react';
+import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -23,17 +23,17 @@ import {
 } from '@phosphor-icons/react';
 import '@xyflow/react/dist/style.css';
 import type { MessageNode } from '../types';
-import { useRiverStore } from '../stores/river';
-import { useUIStore, setUI, isAnyModalOpen } from '../stores/ui';
+import { useRiverStore, focusedNodeId } from '../stores/river';
+import { useUIStore, setUI } from '../stores/ui';
 import {
-  branchFrom,
   regenerate,
-  requestEditResubmit,
-  requestDeleteBranch,
-  requestDeleteBranchesBatch,
+  requestEdit,
+  requestDelete,
   copyMessage,
   viewMessage,
-  createRootNode,
+  startNewThread,
+  closeThread,
+  focusChatInput,
 } from '../app/actions';
 import CustomNode, { type RiverFlowNode } from './CustomNode';
 import './GraphCanvas.css';
@@ -41,8 +41,22 @@ import './GraphCanvas.css';
 const nodeTypes: NodeTypes = { custom: CustomNode };
 const DEFAULT_VIEWPORT = { x: 80, y: 120, zoom: 0.9 };
 const PAN_BUTTONS = [0, 1];
+const DRAG_THRESHOLD = 5;
+const MENU_WIDTH = 220;
+const VIEWPORT_MARGIN = 8;
 
 type Point = { x: number; y: number };
+type Rect = Point & { width: number; height: number };
+
+type Menu =
+  | { kind: 'pane'; at: Point }
+  | { kind: 'node'; at: Point; node: MessageNode }
+  | { kind: 'selection'; at: Point; nodeIds: string[] };
+
+type RightGesture =
+  | { kind: 'idle'; boxedLast: boolean }
+  | { kind: 'pressed'; start: Point; onPane: boolean; menu: Menu | null }
+  | { kind: 'boxing'; start: Point; box: Rect };
 
 function layoutTree(
   rootId: string,
@@ -115,32 +129,21 @@ function buildFlowNodes(
   });
 }
 
-function clampMenuPosition(x: number, y: number, menuWidth = 220, menuHeight = 250): Point {
-  return {
-    x: Math.max(8, Math.min(x, window.innerWidth - menuWidth - 8)),
-    y: Math.max(8, Math.min(y, window.innerHeight - menuHeight - 8)),
-  };
-}
-
 const minimapNodeColor = (node: RiverFlowNode) =>
   node.data.message.type === 'user' ? '#4a4a4a' : '#333333';
 
-interface ContextMenuState {
-  visible: boolean;
-  x: number;
-  y: number;
-  node: MessageNode | null;
-  selectedNodes: MessageNode[];
+function clampMenu(at: Point, menu: Menu): Point {
+  const height = menu.kind === 'node' ? 250 : menu.kind === 'selection' ? 100 : 60;
+  return {
+    x: Math.max(VIEWPORT_MARGIN, Math.min(at.x, window.innerWidth - MENU_WIDTH - VIEWPORT_MARGIN)),
+    y: Math.max(VIEWPORT_MARGIN, Math.min(at.y, window.innerHeight - height - VIEWPORT_MARGIN)),
+  };
 }
-
-const CLOSED_MENU: ContextMenuState = { visible: false, x: 0, y: 0, node: null, selectedNodes: [] };
-
-type PendingMenu = { type: 'pane'; x: number; y: number } | { type: 'node'; x: number; y: number; node: MessageNode };
 
 function GraphCanvasInner() {
   const riverNodes = useRiverStore((s) => s.currentRiver?.nodes);
   const riverId = useRiverStore((s) => s.currentRiver?.id);
-  const selectedNodeId = useRiverStore((s) => s.selectedNodeId);
+  const selectedNodeId = useRiverStore((s) => focusedNodeId(s.focus));
   const showMinimap = useUIStore((s) => s.showMinimap);
   const { fitView, zoomIn, zoomOut, setCenter, getInternalNode, getViewport, screenToFlowPosition } =
     useReactFlow<RiverFlowNode>();
@@ -177,8 +180,10 @@ function GraphCanvasInner() {
     return result;
   }, [nodesMap]);
 
-  const selectedFlowNodes = useMemo(() => flowNodes.filter((n) => n.selected), [flowNodes]);
-  const hasMultipleSelected = selectedFlowNodes.length > 1;
+  const hasMultipleSelected = useMemo(
+    () => flowNodes.filter((n) => n.selected).length > 1,
+    [flowNodes]
+  );
 
   useEffect(() => {
     setUI({ hasMultipleNodesSelected: hasMultipleSelected });
@@ -189,21 +194,10 @@ function GraphCanvasInner() {
   }, []);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [contextMenu, setContextMenu] = useState<ContextMenuState>(CLOSED_MENU);
-  const [selectionBox, setSelectionBox] = useState({
-    active: false,
-    x: 0,
-    y: 0,
-    width: 0,
-    height: 0,
-  });
-
   const flowNodesRef = useRef(flowNodes);
-  const rightButtonDown = useRef(false);
-  const rightDragDetected = useRef(false);
-  const rightClickStart = useRef<Point | null>(null);
-  const pendingMenu = useRef<PendingMenu | null>(null);
-  const isRightDragging = useRef(false);
+  const gesture = useRef<RightGesture>({ kind: 'idle', boxedLast: false });
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [box, setBox] = useState<Rect | null>(null);
 
   useEffect(() => {
     flowNodesRef.current = flowNodes;
@@ -213,9 +207,7 @@ function GraphCanvasInner() {
 
   useEffect(() => {
     if (!hasNodes) return;
-    const timeout = setTimeout(() => {
-      void fitView({ padding: 0.25, maxZoom: 1, duration: 200 });
-    }, 60);
+    const timeout = setTimeout(() => void fitView({ padding: 0.25, maxZoom: 1, duration: 200 }), 60);
     return () => clearTimeout(timeout);
   }, [riverId, hasNodes, fitView]);
 
@@ -237,162 +229,97 @@ function GraphCanvasInner() {
         top >= margin &&
         left + width * zoom <= container.clientWidth - margin &&
         top + height * zoom <= container.clientHeight - margin;
-      if (!visible) {
-        void setCenter(pos.x + width / 2, pos.y + height / 2, { zoom, duration: 250 });
-      }
+      if (!visible) void setCenter(pos.x + width / 2, pos.y + height / 2, { zoom, duration: 250 });
     }, 80);
     return () => clearTimeout(timeout);
   }, [selectedNodeId, getInternalNode, getViewport, setCenter]);
 
-  const showPaneMenu = useCallback((clientX: number, clientY: number) => {
-    const selected = flowNodesRef.current.filter((n) => n.selected).map((n) => n.data.message);
-    const selectedNodes = selected.length > 1 ? selected : [];
-    const pos = clampMenuPosition(clientX, clientY, 220, selectedNodes.length > 1 ? 100 : 60);
-    setContextMenu({ visible: true, x: pos.x, y: pos.y, node: null, selectedNodes });
-  }, []);
+  const selectedIds = () => flowNodesRef.current.filter((n) => n.selected).map((n) => n.id);
 
-  const showNodeMenu = useCallback((clientX: number, clientY: number, node: MessageNode) => {
-    const selected = flowNodesRef.current.filter((n) => n.selected).map((n) => n.data.message);
-    const pos = clampMenuPosition(clientX, clientY);
-    setContextMenu({
-      visible: true,
-      x: pos.x,
-      y: pos.y,
-      node,
-      selectedNodes: selected.length > 1 ? selected : [],
-    });
-  }, []);
-
-  useEffect(() => {
-    const onDocMouseDown = (event: MouseEvent) => {
-      if (event.button !== 2) return;
-      rightButtonDown.current = true;
-      rightDragDetected.current = false;
-      rightClickStart.current = { x: event.clientX, y: event.clientY };
-      pendingMenu.current = null;
-    };
-    const onDocMouseMove = (event: MouseEvent) => {
-      const start = rightClickStart.current;
-      if (!rightButtonDown.current || !start || rightDragDetected.current) return;
-      const dx = event.clientX - start.x;
-      const dy = event.clientY - start.y;
-      if (dx * dx + dy * dy > 25) rightDragDetected.current = true;
-    };
-    const onDocMouseUp = (event: MouseEvent) => {
-      if (event.button !== 2) return;
-      rightButtonDown.current = false;
-      const pending = pendingMenu.current;
-      pendingMenu.current = null;
-      if (!pending || isRightDragging.current || rightDragDetected.current) return;
-      if (pending.type === 'pane') showPaneMenu(pending.x, pending.y);
-      else showNodeMenu(pending.x, pending.y, pending.node);
-    };
-    const onWindowClick = (event: MouseEvent) => {
-      if (!(event.target as HTMLElement).closest('.context-menu')) setContextMenu(CLOSED_MENU);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Delete' && event.key !== 'Backspace') return;
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      const target = event.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-        return;
-      if (isAnyModalOpen()) return;
-      const ids = flowNodesRef.current.filter((n) => n.selected).map((n) => n.id);
-      if (ids.length === 0) return;
-      event.preventDefault();
-      requestDeleteBranchesBatch(ids);
-    };
-
-    document.addEventListener('mousedown', onDocMouseDown, true);
-    document.addEventListener('mousemove', onDocMouseMove, true);
-    document.addEventListener('mouseup', onDocMouseUp, true);
-    window.addEventListener('click', onWindowClick);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onDocMouseDown, true);
-      document.removeEventListener('mousemove', onDocMouseMove, true);
-      document.removeEventListener('mouseup', onDocMouseUp, true);
-      window.removeEventListener('click', onWindowClick);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [showPaneMenu, showNodeMenu]);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    const pane = container?.querySelector('.react-flow__pane');
-    if (!container || !pane) return;
-
-    let start: Point | null = null;
-    let box = { x: 0, y: 0, width: 0, height: 0 };
-
-    const update = (event: MouseEvent) => {
-      if (!start) return;
-      const rect = container.getBoundingClientRect();
-      const cx = event.clientX - rect.left;
-      const cy = event.clientY - rect.top;
-      box = {
-        x: Math.min(start.x, cx),
-        y: Math.min(start.y, cy),
-        width: Math.abs(cx - start.x),
-        height: Math.abs(cy - start.y),
-      };
-      setSelectionBox({ active: true, ...box });
-      if (Math.hypot(cx - start.x, cy - start.y) > 5) isRightDragging.current = true;
-    };
-
-    const end = () => {
-      if (!start) return;
-      if (isRightDragging.current) {
-        const rect = container.getBoundingClientRect();
-        const min = screenToFlowPosition({ x: rect.left + box.x, y: rect.top + box.y });
-        const max = screenToFlowPosition({
-          x: rect.left + box.x + box.width,
-          y: rect.top + box.y + box.height,
-        });
-        const ids = new Set<string>();
-        for (const node of flowNodesRef.current) {
-          const internal = getInternalNode(node.id);
-          const width = internal?.measured.width || 300;
-          const height = internal?.measured.height || 100;
-          if (
-            node.position.x < max.x &&
-            node.position.x + width > min.x &&
-            node.position.y < max.y &&
-            node.position.y + height > min.y
-          ) {
-            ids.add(node.id);
-          }
+  const selectInBox = useCallback(
+    (rect: Rect) => {
+      const container = containerRef.current!.getBoundingClientRect();
+      const min = screenToFlowPosition({ x: container.left + rect.x, y: container.top + rect.y });
+      const max = screenToFlowPosition({
+        x: container.left + rect.x + rect.width,
+        y: container.top + rect.y + rect.height,
+      });
+      const ids = new Set<string>();
+      for (const node of flowNodesRef.current) {
+        const internal = getInternalNode(node.id);
+        const width = internal?.measured.width || 300;
+        const height = internal?.measured.height || 100;
+        if (
+          node.position.x < max.x &&
+          node.position.x + width > min.x &&
+          node.position.y < max.y &&
+          node.position.y + height > min.y
+        ) {
+          ids.add(node.id);
         }
-        setFlowNodes((nodes) =>
-          nodes.map((n) => (!!n.selected === ids.has(n.id) ? n : { ...n, selected: ids.has(n.id) }))
-        );
       }
-      isRightDragging.current = false;
-      start = null;
-      setSelectionBox((s) => ({ ...s, active: false }));
-      document.removeEventListener('mousemove', update);
-      document.removeEventListener('mouseup', end);
+      setFlowNodes((nodes) =>
+        nodes.map((n) => (!!n.selected === ids.has(n.id) ? n : { ...n, selected: ids.has(n.id) }))
+      );
+    },
+    [getInternalNode, screenToFlowPosition]
+  );
+
+  useEffect(() => {
+    const local = (event: MouseEvent): Point => {
+      const rect = containerRef.current!.getBoundingClientRect();
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
     };
 
-    const begin = (event: Event) => {
-      const mouse = event as MouseEvent;
-      if (mouse.button !== 2) return;
-      const rect = container.getBoundingClientRect();
-      isRightDragging.current = false;
-      start = { x: mouse.clientX - rect.left, y: mouse.clientY - rect.top };
-      box = { x: start.x, y: start.y, width: 0, height: 0 };
-      setSelectionBox({ active: true, ...box });
-      document.addEventListener('mousemove', update);
-      document.addEventListener('mouseup', end);
+    const onMouseDown = (event: MouseEvent) => {
+      if (event.button !== 2 || !containerRef.current?.contains(event.target as Node)) return;
+      const onPane = !!(event.target as HTMLElement).closest('.react-flow__pane');
+      gesture.current = { kind: 'pressed', start: local(event), onPane, menu: null };
     };
 
-    pane.addEventListener('mousedown', begin);
+    const onMouseMove = (event: MouseEvent) => {
+      const g = gesture.current;
+      if (g.kind === 'idle') return;
+      const p = local(event);
+      const distance = Math.hypot(p.x - g.start.x, p.y - g.start.y);
+      if (g.kind === 'pressed' && (!g.onPane || distance <= DRAG_THRESHOLD)) return;
+      const rect = {
+        x: Math.min(g.start.x, p.x),
+        y: Math.min(g.start.y, p.y),
+        width: Math.abs(p.x - g.start.x),
+        height: Math.abs(p.y - g.start.y),
+      };
+      gesture.current = { kind: 'boxing', start: g.start, box: rect };
+      setBox(rect);
+    };
+
+    const onMouseUp = (event: MouseEvent) => {
+      if (event.button !== 2) return;
+      const g = gesture.current;
+      gesture.current = { kind: 'idle', boxedLast: g.kind === 'boxing' };
+      if (g.kind === 'boxing') {
+        selectInBox(g.box);
+        setBox(null);
+      } else if (g.kind === 'pressed' && g.menu) {
+        setMenu(g.menu);
+      }
+    };
+
+    const onClick = (event: MouseEvent) => {
+      if (!(event.target as HTMLElement).closest('.context-menu')) setMenu(null);
+    };
+
+    document.addEventListener('mousedown', onMouseDown, true);
+    document.addEventListener('mousemove', onMouseMove, true);
+    document.addEventListener('mouseup', onMouseUp, true);
+    window.addEventListener('click', onClick);
     return () => {
-      pane.removeEventListener('mousedown', begin);
-      document.removeEventListener('mousemove', update);
-      document.removeEventListener('mouseup', end);
+      document.removeEventListener('mousedown', onMouseDown, true);
+      document.removeEventListener('mousemove', onMouseMove, true);
+      document.removeEventListener('mouseup', onMouseUp, true);
+      window.removeEventListener('click', onClick);
     };
-  }, [getInternalNode, screenToFlowPosition]);
+  }, [selectInBox]);
 
   useEffect(() => {
     setUI({
@@ -400,56 +327,45 @@ function GraphCanvasInner() {
         zoomIn: () => void zoomIn(),
         zoomOut: () => void zoomOut(),
         fitView: () => void fitView(),
-        selectAllNodes: () => {
-          const count = flowNodesRef.current.length;
-          setFlowNodes((nodes) => nodes.map((n) => (n.selected ? n : { ...n, selected: true })));
-          return count;
+        selectAll: () =>
+          setFlowNodes((nodes) => nodes.map((n) => (n.selected ? n : { ...n, selected: true }))),
+        deleteSelected: () => {
+          const ids = selectedIds();
+          requestDelete(ids);
+          return ids.length > 0;
         },
       },
     });
     return () => setUI({ graphApi: null });
   }, [zoomIn, zoomOut, fitView]);
 
-  function onNodeContextMenu(event: ReactMouseEvent, node: RiverFlowNode) {
+  function openMenu(event: ReactMouseEvent | MouseEvent, node: MessageNode | null) {
     event.preventDefault();
-    const message = node.data.message;
-    if (rightButtonDown.current) {
-      pendingMenu.current = { type: 'node', x: event.clientX, y: event.clientY, node: message };
-      return;
-    }
-    showNodeMenu(event.clientX, event.clientY, message);
+    const ids = selectedIds();
+    const at = { x: event.clientX, y: event.clientY };
+    const next: Menu =
+      ids.length > 1
+        ? { kind: 'selection', at, nodeIds: ids }
+        : node
+          ? { kind: 'node', at, node }
+          : { kind: 'pane', at };
+    const placed = { ...next, at: clampMenu(at, next) } as Menu;
+    const g = gesture.current;
+    if (g.kind === 'pressed') g.menu = placed;
+    else if (g.kind === 'idle' && !g.boxedLast) setMenu(placed);
+    else if (g.kind === 'idle') gesture.current = { kind: 'idle', boxedLast: false };
   }
 
-  function onPaneContextMenu(event: ReactMouseEvent | MouseEvent) {
-    event.preventDefault();
-    if (rightButtonDown.current) {
-      pendingMenu.current = { type: 'pane', x: event.clientX, y: event.clientY };
-      return;
-    }
-    showPaneMenu(event.clientX, event.clientY);
-  }
-
-  function onPaneClick() {
-    useRiverStore.getState().selectNode(null);
-    setUI({ isNewRootMode: false, hasMultipleNodesSelected: false });
-    setContextMenu(CLOSED_MENU);
-  }
-
-  function onNodeDragStop(_event: unknown, node: RiverFlowNode, nodes: RiverFlowNode[]) {
-    const store = useRiverStore.getState();
-    if (nodes.length > 1) {
-      store.updateNodePositionsBatch(
-        nodes.map((n) => ({ nodeId: n.id, position: { x: n.position.x, y: n.position.y } }))
-      );
-    } else {
-      store.updateNodePosition(node.id, { x: node.position.x, y: node.position.y });
-    }
+  function onNodeDragStop(_event: unknown, _node: RiverFlowNode, nodes: RiverFlowNode[]) {
+    useRiverStore
+      .getState()
+      .updateNodePositions(nodes.map((n) => ({ nodeId: n.id, position: { ...n.position } })));
     setIsDragging(false);
   }
 
-  const menuNode = contextMenu.node;
-  const menuAction = (fn: (node: MessageNode) => void) => () => {
-    if (menuNode) fn(menuNode);
+  const act = (fn: () => void) => () => {
+    setMenu(null);
+    fn();
   };
 
   return (
@@ -468,12 +384,15 @@ function GraphCanvasInner() {
         proOptions={{ hideAttribution: true }}
         onNodeClick={(_e, node) => useRiverStore.getState().selectNode(node.id)}
         onNodeDoubleClick={(_e, node) => viewMessage(node.id)}
-        onNodeContextMenu={onNodeContextMenu}
-        onSelectionContextMenu={(event) => onPaneContextMenu(event)}
+        onNodeContextMenu={(e, node) => openMenu(e, node.data.message)}
+        onSelectionContextMenu={(e) => openMenu(e, null)}
+        onPaneContextMenu={(e) => openMenu(e, null)}
         onNodeDragStart={() => setIsDragging(true)}
         onNodeDragStop={onNodeDragStop}
-        onPaneClick={onPaneClick}
-        onPaneContextMenu={onPaneContextMenu}
+        onPaneClick={() => {
+          closeThread();
+          setMenu(null);
+        }}
       >
         <Background
           variant={BackgroundVariant.Dots}
@@ -483,7 +402,7 @@ function GraphCanvasInner() {
           size={1.2}
         />
         <Controls showInteractive={false} />
-        {showMinimap && (
+        {showMinimap && hasNodes && (
           <MiniMap<RiverFlowNode>
             nodeColor={minimapNodeColor}
             nodeStrokeColor="transparent"
@@ -495,106 +414,91 @@ function GraphCanvasInner() {
         )}
       </ReactFlow>
 
-      {selectionBox.active && (
+      {box && (
         <div
           className="selection-rectangle z-10"
-          style={{
-            left: selectionBox.x,
-            top: selectionBox.y,
-            width: selectionBox.width,
-            height: selectionBox.height,
-          }}
+          style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
         />
       )}
 
-      {contextMenu.visible && (
-        <div
-          className="context-menu z-[300]"
-          role="menu"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          onClick={() => setContextMenu(CLOSED_MENU)}
-        >
-          {!menuNode && contextMenu.selectedNodes.length === 0 ? (
-            <div className="context-menu-item" role="menuitem" onClick={createRootNode}>
-              <Plus size={16} />
-              <span>New thread</span>
-            </div>
-          ) : contextMenu.selectedNodes.length > 1 ? (
+      {menu && (
+        <div className="context-menu z-[300]" role="menu" style={{ left: menu.at.x, top: menu.at.y }}>
+          {menu.kind === 'pane' && (
+            <MenuItem icon={<Plus size={16} />} label="New thread" onClick={act(startNewThread)} />
+          )}
+          {menu.kind === 'selection' && (
             <>
               <div className="context-menu-item context-menu-item-header">
-                {contextMenu.selectedNodes.length} selected
+                {menu.nodeIds.length} selected
               </div>
-              <div
-                className="context-menu-item context-menu-item-danger"
-                role="menuitem"
-                onClick={() => requestDeleteBranchesBatch(contextMenu.selectedNodes.map((n) => n.id))}
-              >
-                <Trash size={16} />
-                <span>Delete</span>
-              </div>
-            </>
-          ) : (
-            <>
-              {menuNode?.type === 'user' && (
-                <div
-                  className="context-menu-item"
-                  role="menuitem"
-                  onClick={menuAction((n) => requestEditResubmit(n.id))}
-                >
-                  <PencilSimple size={16} />
-                  <span>Edit and resend</span>
-                </div>
-              )}
-              <div
-                className="context-menu-item"
-                role="menuitem"
-                onClick={menuAction((n) => branchFrom(n.id))}
-              >
-                <GitBranch size={16} />
-                <span>Branch from here</span>
-              </div>
-              {menuNode?.type === 'ai' && (
-                <div
-                  className="context-menu-item"
-                  role="menuitem"
-                  onClick={menuAction((n) => {
-                    if (n.parentId) void regenerate(n.id);
-                  })}
-                >
-                  <ArrowClockwise size={16} />
-                  <span>Regenerate</span>
-                </div>
-              )}
-              <div
-                className="context-menu-item"
-                role="menuitem"
-                onClick={menuAction((n) => void copyMessage(n.content))}
-              >
-                <Copy size={16} />
-                <span>Copy</span>
-              </div>
-              <div
-                className="context-menu-item"
-                role="menuitem"
-                onClick={menuAction((n) => viewMessage(n.id))}
-              >
-                <ArrowsOut size={16} />
-                <span>Open full message</span>
-              </div>
-              <div className="context-menu-separator" />
-              <div
-                className="context-menu-item context-menu-item-danger"
-                role="menuitem"
-                onClick={menuAction((n) => requestDeleteBranch(n.id))}
-              >
-                <Trash size={16} />
-                <span>Delete branch</span>
-              </div>
+              <MenuItem
+                danger
+                icon={<Trash size={16} />}
+                label="Delete"
+                onClick={act(() => requestDelete(menu.nodeIds))}
+              />
             </>
           )}
+          {menu.kind === 'node' && <NodeMenu node={menu.node} act={act} />}
         </div>
       )}
     </div>
+  );
+}
+
+function NodeMenu({ node, act }: { node: MessageNode; act: (fn: () => void) => () => void }) {
+  return (
+    <>
+      {node.type === 'user' && (
+        <MenuItem
+          icon={<PencilSimple size={16} />}
+          label="Edit and resend"
+          onClick={act(() => requestEdit(node.id))}
+        />
+      )}
+      <MenuItem
+        icon={<GitBranch size={16} />}
+        label="Reply from here"
+        onClick={act(() => {
+          useRiverStore.getState().selectNode(node.id);
+          requestAnimationFrame(focusChatInput);
+        })}
+      />
+      {node.type === 'ai' && (
+        <MenuItem
+          icon={<ArrowClockwise size={16} />}
+          label="Regenerate"
+          onClick={act(() => void regenerate(node.id))}
+        />
+      )}
+      <MenuItem icon={<Copy size={16} />} label="Copy" onClick={act(() => void copyMessage(node.content))} />
+      <MenuItem
+        icon={<ArrowsOut size={16} />}
+        label="Open full message"
+        onClick={act(() => viewMessage(node.id))}
+      />
+      <div className="context-menu-separator" />
+      <MenuItem
+        danger
+        icon={<Trash size={16} />}
+        label="Delete branch"
+        onClick={act(() => requestDelete([node.id]))}
+      />
+    </>
+  );
+}
+
+function MenuItem(props: { icon: ReactNode; label: string; danger?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      className={`context-menu-item${props.danger ? ' context-menu-item-danger' : ''}`}
+      onClick={props.onClick}
+    >
+      {props.icon}
+      <span>{props.label}</span>
+    </button>
   );
 }
 

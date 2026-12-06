@@ -1,17 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowUp } from '@phosphor-icons/react';
-import { useModalA11y } from '../hooks/useModalA11y';
+import Dialog from './Dialog';
 
 interface OnboardingModalProps {
-  isOpen: boolean;
-  canDismiss?: boolean;
-  onSendFirstMessage?: (content: string) => void;
-  onSkip?: () => void;
-}
-
-export default function OnboardingModal(props: OnboardingModalProps) {
-  if (!props.isOpen) return null;
-  return <OnboardingDialog {...props} />;
+  onSend: (content: string) => void;
+  onSkip: () => void;
 }
 
 function RiverIllustration() {
@@ -97,96 +90,69 @@ function RiverIllustration() {
   );
 }
 
-function OnboardingDialog({
-  canDismiss = false,
-  onSendFirstMessage,
-  onSkip,
-}: OnboardingModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
+export default function OnboardingModal({ onSend, onSkip }: OnboardingModalProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [message, setMessage] = useState('');
-  useModalA11y(true, modalRef);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => textareaRef.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  function handleSend() {
+  function send() {
     const trimmed = message.trim();
-    if (trimmed) onSendFirstMessage?.(trimmed);
+    if (trimmed) onSend(trimmed);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      handleSend();
+      send();
     }
   }
 
   return (
-    <div
-      className="modal-backdrop z-[200]"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && canDismiss) onSkip?.();
-      }}
-    >
-      <div
-        ref={modalRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="onboarding-modal-title"
-        className="modal-content w-[460px] p-6"
-      >
-        <RiverIllustration />
+    <Dialog label="Welcome to RiverChat" width={460} onClose={onSkip}>
+      <RiverIllustration />
+      <h1 className="text-base font-semibold text-center mb-1">
+        AI conversations that branch and compare
+      </h1>
+      <p className="text-[13px] text-center mb-6" style={{ color: 'var(--color-text-secondary)' }}>
+        Send one prompt to several models, then branch any reply to explore it.
+      </p>
 
-        <h1 id="onboarding-modal-title" className="text-base font-semibold text-center mb-1">
-          AI conversations that branch and compare
-        </h1>
-        <p
-          className="text-[13px] text-center mb-6"
-          style={{ color: 'var(--color-text-secondary)' }}
+      <div className="flex items-end gap-2">
+        <textarea
+          ref={textareaRef}
+          value={message}
+          aria-label="First message"
+          className="textarea-material flex-1"
+          placeholder="Ask anything"
+          rows={2}
+          style={{ resize: 'none', minHeight: 60, maxHeight: 120 }}
+          onChange={(e) => setMessage(e.target.value)}
+          onKeyDown={handleKeyDown}
+        />
+        <button
+          type="button"
+          className="btn-primary shrink-0"
+          style={{ width: 36, height: 36, padding: 0 }}
+          aria-label="Send"
+          disabled={!message.trim()}
+          onClick={send}
         >
-          Send one prompt to several models, then branch any reply to explore it.
-        </p>
-
-        <label htmlFor="onboarding-first-message" className="block text-[13px] font-medium mb-2">
-          Try it now
-        </label>
-        <div className="flex items-end gap-2">
-          <textarea
-            id="onboarding-first-message"
-            ref={textareaRef}
-            value={message}
-            className="textarea-material flex-1"
-            placeholder="Ask anything"
-            rows={2}
-            style={{ resize: 'none', minHeight: 60, maxHeight: 120 }}
-            onChange={(e) => setMessage(e.target.value)}
-            onKeyDown={handleKeyDown}
-          ></textarea>
-          <button
-            type="button"
-            className="btn-primary shrink-0"
-            style={{ width: 36, height: 36, padding: 0 }}
-            aria-label="Send"
-            disabled={!message.trim()}
-            onClick={handleSend}
-          >
-            <ArrowUp size={16} weight="bold" />
-          </button>
-        </div>
-
-        <div className="mt-4 flex items-center justify-between">
-          <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-            $2.00 free credits included
-          </p>
-          <button type="button" className="btn-ghost -mr-2.5" onClick={() => onSkip?.()}>
-            Skip
-          </button>
-        </div>
+          <ArrowUp size={16} weight="bold" />
+        </button>
       </div>
-    </div>
+
+      <div className="mt-4 flex items-center justify-between">
+        <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+          $2 of free credits each month
+        </p>
+        <button type="button" className="btn-ghost -mr-2.5" onClick={onSkip}>
+          Skip
+        </button>
+      </div>
+    </Dialog>
   );
 }

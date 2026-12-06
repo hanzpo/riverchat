@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
   type MouseEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -19,24 +18,32 @@ import {
   Plus,
   X,
 } from '@phosphor-icons/react';
-import { resolveModelIds, DEFAULT_MODEL_ID } from '../types';
+import type { MessageNode } from '../types';
 import { renderMarkdown } from '../utils/chat';
-import { useRiverStore, pathToNode } from '../stores/river';
+import { MODELS, resolveModelIds } from '../config/models';
+import { useRiverStore, pathToNode, focusedNodeId } from '../stores/river';
 import {
   useSubscriptionStore,
   canAccessModel,
-  maxModelsPerPrompt as maxModelsFor,
+  maxModelsPerPrompt,
   webSearchAllowed,
 } from '../stores/subscription';
 import { useUIStore } from '../stores/ui';
 import { analytics } from '../lib/analytics';
-import { sendMessage, resend, branchFromSelection, setChatModels } from '../app/actions';
+import {
+  sendMessage,
+  resend,
+  branchFromSelection,
+  setChatModels,
+  continueReply,
+  upgrade,
+  selectedModels,
+} from '../app/actions';
 import TextHighlightPopover from './TextHighlightPopover';
-import UpgradePopover from './UpgradePopover';
-import ChatInputArea from './ChatInputArea';
+import UpgradePopover, { type UpgradeOffer } from './UpgradePopover';
+import ChatInputArea, { type ComposerMode } from './ChatInputArea';
 import './ChatHistory.css';
 
-const TEXTAREA_MIN_HEIGHT = '24px';
 const MULTI_MODEL_KEY = 'riverchat:multiModelPromptDismissed';
 const UPGRADE_NUDGE_KEY = 'riverchat:upgradeNudgeDismissed';
 
@@ -54,109 +61,81 @@ const MarkdownBody = memo(function MarkdownBody({ content }: { content: string }
 });
 
 interface Props {
-  layout?: 'panel' | 'full';
+  layout: 'panel' | 'full';
   onClose: () => void;
   onPopOut?: () => void;
 }
 
-interface HighlightState {
-  visible: boolean;
-  position: { x: number; y: number };
-  selectedText: string;
+interface Quote {
+  text: string;
   sourceNodeId: string;
 }
 
-const EMPTY_BRANCH = { text: '', sourceNodeId: '' };
+type Highlight = Quote & { position: { x: number; y: number } };
 
-export default function ChatHistory({ layout = 'panel', onClose, onPopOut }: Props) {
-  const currentRiver = useRiverStore((s) => s.currentRiver);
-  const selectedNodeId = useRiverStore((s) => s.selectedNodeId);
-  const settings = useRiverStore((s) => s.settings);
-  const isNewRootMode = useUIStore((s) => s.isNewRootMode);
+export default function ChatHistory({ layout, onClose, onPopOut }: Props) {
+  const nodes = useRiverStore((s) => s.currentRiver?.nodes);
+  const focus = useRiverStore((s) => s.focus);
+  const selectedModelIds = useRiverStore((s) => s.settings.selectedModelIds);
   const isSending = useUIStore((s) => s.isSendingMessage);
-  const currentUser = useUIStore((s) => s.currentUser);
+  const signedIn = useUIStore((s) => !!s.currentUser);
   const tier = useSubscriptionStore((s) => s.tier);
-  const availableModels = useSubscriptionStore((s) => s.availableModels);
 
-  const path = useMemo(
-    () => pathToNode(currentRiver, selectedNodeId),
-    [currentRiver, selectedNodeId]
-  );
-  const allNodes = currentRiver?.nodes;
-  const maxModels = maxModelsFor(tier);
+  const path = useMemo(() => pathToNode(nodes, focusedNodeId(focus)), [nodes, focus]);
+  const isNewThread = focus.kind === 'new-thread' || path.length === 0;
+  const hasNodes = Object.keys(nodes ?? {}).length > 0;
+  const tail = path.at(-1);
+  const maxModels = maxModelsPerPrompt(tier);
 
   const branchCounts = useMemo(() => {
     const counts: Record<string, number> = {};
-    for (const node of Object.values(allNodes ?? {})) {
+    for (const node of Object.values(nodes ?? {})) {
       const source = node.branchMetadata?.sourceNodeId;
       if (source) counts[source] = (counts[source] ?? 0) + 1;
     }
     return counts;
-  }, [allNodes]);
+  }, [nodes]);
 
-  const selectedModelIds = useMemo(() => {
-    if (settings.selectedModelIds.length > 0) return settings.selectedModelIds;
-    const fallback = availableModels.find((m) => m.id === DEFAULT_MODEL_ID) ?? availableModels[0];
-    return fallback ? [fallback.id] : [];
-  }, [settings.selectedModelIds, availableModels]);
+  const modelIds = useMemo(() => {
+    const valid = resolveModelIds(selectedModelIds);
+    return (valid.length > 0 ? valid : selectedModels()).map((m) => m.id);
+  }, [selectedModelIds]);
+
+  const mode: ComposerMode =
+    tail?.type === 'user' && !isNewThread ? { kind: 'resend', message: tail } : { kind: 'compose' };
 
   const [inputText, setInputText] = useState('');
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
-  const [webSearchUpgrade, setWebSearchUpgrade] = useState({
-    visible: false,
-    position: { top: 0, left: 0 },
-  });
-  const [highlight, setHighlight] = useState<HighlightState>({
-    visible: false,
-    position: { x: 0, y: 0 },
-    selectedText: '',
-    sourceNodeId: '',
-  });
-  const [branchContext, setBranchContext] = useState(EMPTY_BRANCH);
+  const [webSearchOffer, setWebSearchOffer] = useState<UpgradeOffer | null>(null);
+  const [highlight, setHighlight] = useState<Highlight | null>(null);
+  const [quote, setQuote] = useState<Quote | null>(null);
   const [multiModelDismissed, dismissMultiModel] = usePersistentFlag(MULTI_MODEL_KEY);
   const [upgradeNudgeDismissed, dismissUpgradeNudge] = usePersistentFlag(UPGRADE_NUDGE_KEY);
 
-  const [prevSelectedId, setPrevSelectedId] = useState(selectedNodeId);
-  if (prevSelectedId !== selectedNodeId) {
-    setPrevSelectedId(selectedNodeId);
-    setBranchContext(EMPTY_BRANCH);
-    setHighlight((h) => (h.visible ? { ...h, visible: false } : h));
+  const [prevTailId, setPrevTailId] = useState(tail?.id);
+  if (prevTailId !== tail?.id) {
+    setPrevTailId(tail?.id);
+    setQuote(null);
+    setHighlight(null);
   }
 
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const isSelectingRef = useRef(false);
   const stickToBottomRef = useRef(true);
   const lastTailIdRef = useRef<string | undefined>(undefined);
 
-  const canEnableWebSearch = !!currentUser && webSearchAllowed(tier);
-  const webSearchOn = webSearchEnabled && canEnableWebSearch;
-
-  const canSend = isNewRootMode || path.length === 0 || path[path.length - 1]?.type === 'ai';
-
-  const selectedUserMessage =
-    selectedNodeId && path.length > 0
-      ? (path.find((m) => m.id === selectedNodeId && m.type === 'user') ?? null)
-      : null;
-
-  const resendMode = !canSend && !isNewRootMode && path.length > 0 && !!selectedUserMessage;
-
-  const completedAICount = path.filter((m) => m.type === 'ai' && m.state === 'complete').length;
+  const canUseWebSearch = signedIn && webSearchAllowed(tier);
+  const webSearchOn = webSearchEnabled && canUseWebSearch;
+  const completedReplies = path.filter((m) => m.type === 'ai' && m.state === 'complete').length;
 
   const showMultiModelPrompt =
-    !multiModelDismissed &&
-    !settings.hasSeenMultiModelPrompt &&
-    completedAICount > 0 &&
-    selectedModelIds.length === 1 &&
-    selectedModelIds.length < maxModels;
-
+    !multiModelDismissed && completedReplies > 0 && modelIds.length === 1 && maxModels > 1;
   const showUpgradeNudge =
-    !upgradeNudgeDismissed && !showMultiModelPrompt && tier === 'free' && completedAICount >= 2;
+    !upgradeNudgeDismissed && !showMultiModelPrompt && tier === 'free' && completedReplies >= 2;
 
   useLayoutEffect(() => {
-    const tailId = path[path.length - 1]?.id;
-    const tailChanged = tailId !== lastTailIdRef.current;
-    lastTailIdRef.current = tailId;
+    const tailChanged = tail?.id !== lastTailIdRef.current;
+    lastTailIdRef.current = tail?.id;
     if (!tailChanged && !stickToBottomRef.current) return;
     const frame = requestAnimationFrame(() => {
       const el = messagesRef.current;
@@ -164,44 +143,29 @@ export default function ChatHistory({ layout = 'panel', onClose, onPopOut }: Pro
       stickToBottomRef.current = true;
     });
     return () => cancelAnimationFrame(frame);
-  }, [path]);
+  }, [path, tail?.id]);
 
+  const composing = mode.kind === 'compose';
   useEffect(() => {
-    if (!(isNewRootMode || (canSend && path.length > 0))) return;
+    if (!composing) return;
     const frame = requestAnimationFrame(() => {
       const selection = window.getSelection();
-      if (
-        selection &&
-        !selection.isCollapsed &&
-        messagesRef.current?.contains(selection.anchorNode)
-      )
+      if (selection && !selection.isCollapsed && messagesRef.current?.contains(selection.anchorNode)) {
         return;
+      }
       textareaRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [isNewRootMode, selectedNodeId, canSend, path.length]);
-
-  useLayoutEffect(() => {
-    const textarea = textareaRef.current;
-    if (!textarea) return;
-    textarea.style.height = TEXTAREA_MIN_HEIGHT;
-    textarea.style.height = Math.min(textarea.scrollHeight, 200) + 'px';
-  }, [inputText, resendMode]);
+  }, [composing, focus]);
 
   useEffect(() => {
+    if (!highlight) return;
     const onMouseDown = (event: globalThis.MouseEvent) => {
-      if (isSelectingRef.current) return;
-      const target = event.target as HTMLElement;
-      if (!target.closest('.text-highlight-popover') && !target.closest('.popover-button')) {
-        setHighlight((h) => (h.visible ? { ...h, visible: false } : h));
-      }
+      if (!(event.target as HTMLElement).closest('.text-highlight-popover')) setHighlight(null);
     };
-    const timeout = setTimeout(() => document.addEventListener('mousedown', onMouseDown), 0);
-    return () => {
-      clearTimeout(timeout);
-      document.removeEventListener('mousedown', onMouseDown);
-    };
-  }, []);
+    document.addEventListener('mousedown', onMouseDown);
+    return () => document.removeEventListener('mousedown', onMouseDown);
+  }, [highlight]);
 
   function onMessagesScroll() {
     const el = messagesRef.current;
@@ -209,122 +173,79 @@ export default function ChatHistory({ layout = 'panel', onClose, onPopOut }: Pro
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   }
 
-  function setModelIds(ids: string[]) {
-    if (ids.length > 0) void setChatModels(ids);
+  function selectModel(index: number, modelId: string) {
+    if (modelIds.some((id, i) => id === modelId && i !== index)) return;
+    setChatModels(modelIds.map((id, i) => (i === index ? modelId : id)));
   }
 
-  function handleModelSelect(index: number, modelId: string) {
-    if (selectedModelIds.some((id, i) => id === modelId && i !== index)) return;
-    const next = [...selectedModelIds];
-    next[index] = modelId;
-    setModelIds(next);
+  function addModel() {
+    if (modelIds.length >= maxModels) return;
+    const next = MODELS.find((m) => !modelIds.includes(m.id) && canAccessModel(tier, m));
+    if (next) setChatModels([...modelIds, next.id]);
   }
 
-  function addModelSlot() {
-    if (selectedModelIds.length >= maxModels) return;
-    const used = new Set(selectedModelIds);
-    const nextModel = availableModels.find((m) => !used.has(m.id) && canAccessModel(tier, m));
-    if (nextModel) setModelIds([...selectedModelIds, nextModel.id]);
+  function removeModel(index: number) {
+    if (modelIds.length > 1) setChatModels(modelIds.filter((_, i) => i !== index));
   }
 
-  function removeModelSlot(index: number) {
-    if (selectedModelIds.length > 1) setModelIds(selectedModelIds.filter((_, i) => i !== index));
-  }
-
-  function handleWebSearchClick(event: MouseEvent<HTMLButtonElement>) {
-    if (canEnableWebSearch) {
+  function toggleWebSearch(event: MouseEvent<HTMLButtonElement>) {
+    if (canUseWebSearch) {
       setWebSearchEnabled((on) => !on);
       return;
     }
     const rect = event.currentTarget.getBoundingClientRect();
-    setWebSearchUpgrade({ visible: true, position: { top: rect.bottom + 4, left: rect.left } });
+    setWebSearchOffer({
+      position: { top: rect.bottom + 4, left: rect.left },
+      title: 'Web search',
+      description: 'Let models search the web for current information.',
+      tier: 'pro',
+    });
   }
 
-  function handleSend() {
+  function send() {
     const content = inputText.trim();
-    if (!content || selectedModelIds.length === 0 || !canSend || isSending) return;
-    const models = resolveModelIds(selectedModelIds, availableModels);
-    if (models.length === 0) return;
-
-    if (branchContext.text && branchContext.sourceNodeId) {
-      void branchFromSelection(
-        branchContext.sourceNodeId,
-        branchContext.text,
-        content,
-        models,
-        webSearchOn
-      );
-      setBranchContext(EMPTY_BRANCH);
+    const models = resolveModelIds(modelIds);
+    if (!content || models.length === 0 || isSending) return;
+    if (quote) {
+      void branchFromSelection(quote.sourceNodeId, quote.text, content, models, webSearchOn);
+      setQuote(null);
     } else {
       void sendMessage(content, models, webSearchOn);
     }
     setInputText('');
   }
 
-  function handleResend() {
-    if (!selectedUserMessage || selectedModelIds.length === 0 || isSending) return;
-    const models = resolveModelIds(selectedModelIds, availableModels);
-    if (models.length === 0) return;
-    void resend(selectedUserMessage.id, models, webSearchOn);
+  function sendAgain() {
+    if (mode.kind !== 'resend' || isSending) return;
+    void resend(mode.message.id, resolveModelIds(modelIds), webSearchOn);
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    handleSend();
-  }
-
-  function handleTextSelection(event: MouseEvent, nodeId: string) {
-    event.stopPropagation();
-    setTimeout(() => {
+  function onTextSelected(nodeId: string) {
+    requestAnimationFrame(() => {
       const selection = window.getSelection();
-      const hide = () => {
-        if (!isSelectingRef.current) setHighlight((h) => ({ ...h, visible: false }));
-      };
-      if (!selection || selection.rangeCount === 0) return hide();
-
-      const selectedText = selection.toString().trim();
-      if (!selectedText) return hide();
-
+      const text = selection?.toString().trim();
+      if (!selection || !text || selection.rangeCount === 0) return;
       const rect = selection.getRangeAt(0).getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        isSelectingRef.current = true;
-        setHighlight({
-          visible: true,
-          position: { x: rect.left, y: rect.top },
-          selectedText,
-          sourceNodeId: nodeId,
-        });
-        setTimeout(() => {
-          isSelectingRef.current = false;
-        }, 150);
-      }
-    }, 50);
+      if (rect.width === 0 || rect.height === 0) return;
+      setHighlight({ text, sourceNodeId: nodeId, position: { x: rect.left, y: rect.top } });
+    });
   }
 
-  function handleSetBranchContext() {
-    if (!highlight.selectedText || !highlight.sourceNodeId) return;
-    setBranchContext({ text: highlight.selectedText, sourceNodeId: highlight.sourceNodeId });
-    setHighlight((h) => ({ ...h, visible: false }));
+  function quoteHighlight() {
+    if (!highlight) return;
+    setQuote({ text: highlight.text, sourceNodeId: highlight.sourceNodeId });
+    setHighlight(null);
     window.getSelection()?.removeAllRanges();
     requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
-  function upgrade(tierTarget: 'pro' | 'max', source: string) {
-    analytics.capture('upgrade_prompt_clicked', { source, target_tier: tierTarget });
-    void useSubscriptionStore.getState().upgradeToTier(tierTarget);
-  }
-
   return (
     <div className={`chat chat-${layout}`}>
-      {createPortal(
-        <TextHighlightPopover
-          visible={highlight.visible}
-          position={highlight.position}
-          onBranch={handleSetBranchContext}
-        />,
-        document.body
-      )}
+      {highlight &&
+        createPortal(
+          <TextHighlightPopover position={highlight.position} onBranch={quoteHighlight} />,
+          document.body
+        )}
 
       <header className="chat-header">
         {layout === 'full' ? (
@@ -333,183 +254,161 @@ export default function ChatHistory({ layout = 'panel', onClose, onPopOut }: Pro
             Back to graph
           </button>
         ) : (
-          <h2 className="chat-title">{isNewRootMode ? 'New thread' : 'Thread'}</h2>
+          <h2 className="chat-title">{isNewThread ? 'New thread' : 'Thread'}</h2>
         )}
 
-        <div className="chat-header-actions">
-          {layout === 'panel' && (
-            <>
-              <button className="icon-btn" title="Open full screen" onClick={onPopOut}>
-                <ArrowsOut size={16} />
-              </button>
-              <button className="icon-btn" title="Close" onClick={onClose}>
-                <X size={16} />
-              </button>
-            </>
-          )}
-        </div>
+        {layout === 'panel' && hasNodes && (
+          <div className="chat-header-actions">
+            <button className="icon-btn" title="Open full screen" aria-label="Open full screen" onClick={onPopOut}>
+              <ArrowsOut size={16} />
+            </button>
+            <button className="icon-btn" title="Close" aria-label="Close" onClick={onClose}>
+              <X size={16} />
+            </button>
+          </div>
+        )}
       </header>
 
-      <div
-        ref={messagesRef}
-        role="log"
-        aria-live="polite"
-        className="chat-scroll"
-        onScroll={onMessagesScroll}
-      >
+      <div ref={messagesRef} role="log" aria-live="polite" className="chat-scroll" onScroll={onMessagesScroll}>
         <div className="chat-messages">
-          {!isNewRootMode && (
-            <>
-              {path.map((message) => {
-                const branches = branchCounts[message.id];
-                return (
-                  <article
-                    key={message.id}
-                    className={`msg ${message.type === 'user' ? 'msg-user' : 'msg-ai'}${
-                      message.id === selectedNodeId ? ' is-selected' : ''
-                    }`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      useRiverStore.getState().selectNode(message.id);
-                    }}
-                  >
-                    {message.branchMetadata && (
-                      <p className="msg-quote">
-                        <ArrowBendDownRight size={12} className="shrink-0 mt-0.5" />
-                        <span>{message.branchMetadata.highlightedText}</span>
-                      </p>
-                    )}
+          {path.map((message) => (
+            <Message
+              key={message.id}
+              message={message}
+              branches={branchCounts[message.id] ?? 0}
+              isTail={message.id === tail?.id}
+              isSending={isSending}
+              onTextSelected={onTextSelected}
+            />
+          ))}
 
-                    {message.type === 'ai' && (
-                      <div className="msg-meta">
-                        <span className="msg-model">{message.model?.name ?? 'Assistant'}</span>
-                        {!!branches && (
-                          <span
-                            className="msg-branches"
-                            title={`${branches} ${branches === 1 ? 'branch' : 'branches'} from selected text`}
-                          >
-                            <GitBranch size={12} />
-                            {branches}
-                          </span>
-                        )}
-                        {message.state === 'generating' && <span className="spinner" />}
-                      </div>
-                    )}
+          {showMultiModelPrompt && (
+            <div className="chat-nudge">
+              <span>Compare this answer with another model</span>
+              <button
+                className="btn-ghost"
+                onClick={() => {
+                  addModel();
+                  dismissMultiModel();
+                  analytics.capture('multi_model_prompt_clicked');
+                }}
+              >
+                <Plus size={12} />
+                Add model
+              </button>
+              <button className="icon-btn" title="Dismiss" aria-label="Dismiss" onClick={dismissMultiModel}>
+                <X size={12} />
+              </button>
+            </div>
+          )}
 
-                    <div
-                      className="msg-body markdown-content"
-                      onMouseUp={(e) => handleTextSelection(e, message.id)}
-                    >
-                      {message.content ? (
-                        <MarkdownBody content={message.content} />
-                      ) : message.state === 'generating' ? (
-                        <span className="msg-muted">Thinking</span>
-                      ) : null}
-                    </div>
-
-                    {message.truncated && message.state === 'complete' && (
-                      <p className="msg-truncated">
-                        <span>The reply reached the length limit.</span>
-                        {message.id === path[path.length - 1]?.id && message.model && (
-                          <button
-                            className="btn-ghost"
-                            disabled={isSending}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void sendMessage('Continue', [message.model!], false);
-                            }}
-                          >
-                            Continue
-                          </button>
-                        )}
-                      </p>
-                    )}
-
-                    {message.state === 'error' && (
-                      <p className="msg-error">
-                        <WarningCircle size={14} className="shrink-0 mt-px" />
-                        <span>{message.error || 'The response failed.'}</span>
-                      </p>
-                    )}
-                  </article>
-                );
-              })}
-
-              {showMultiModelPrompt && (
-                <div className="chat-nudge">
-                  <span>Compare this answer with another model</span>
-                  <button
-                    className="btn-ghost"
-                    onClick={() => {
-                      addModelSlot();
-                      dismissMultiModel();
-                      analytics.capture('multi_model_prompt_clicked');
-                    }}
-                  >
-                    <Plus size={12} />
-                    Add model
-                  </button>
-                  <button className="icon-btn" title="Dismiss" onClick={dismissMultiModel}>
-                    <X size={12} />
-                  </button>
-                </div>
-              )}
-
-              {showUpgradeNudge && (
-                <div className="chat-nudge">
-                  <span>Claude, GPT and Gemini models come with Pro</span>
-                  <button className="btn-ghost" onClick={() => upgrade('pro', 'post_response')}>
-                    Upgrade
-                  </button>
-                  <button className="icon-btn" title="Dismiss" onClick={dismissUpgradeNudge}>
-                    <X size={12} />
-                  </button>
-                </div>
-              )}
-            </>
+          {showUpgradeNudge && (
+            <div className="chat-nudge">
+              <span>Claude, GPT and Gemini models come with Pro</span>
+              <button className="btn-ghost" onClick={() => upgrade('pro', 'post_response')}>
+                Upgrade
+              </button>
+              <button className="icon-btn" title="Dismiss" aria-label="Dismiss" onClick={dismissUpgradeNudge}>
+                <X size={12} />
+              </button>
+            </div>
           )}
         </div>
       </div>
 
-      <UpgradePopover
-        visible={webSearchUpgrade.visible}
-        position={webSearchUpgrade.position}
-        title="Web search"
-        description="Search the web during AI responses for up-to-date information."
-        targetTier="pro"
-        onClose={() => setWebSearchUpgrade((s) => ({ ...s, visible: false }))}
-        onUpgrade={(tierTarget: 'pro' | 'max') => {
-          setWebSearchUpgrade((s) => ({ ...s, visible: false }));
-          upgrade(tierTarget, 'web_search');
-        }}
-      />
+      {webSearchOffer && (
+        <UpgradePopover
+          offer={webSearchOffer}
+          onClose={() => setWebSearchOffer(null)}
+          onUpgrade={(target) => upgrade(target, 'web_search')}
+        />
+      )}
 
       <div className="chat-input">
         <ChatInputArea
           textareaRef={textareaRef}
+          mode={mode}
           value={inputText}
           onChange={setInputText}
           compact={layout === 'panel'}
-          resendMode={resendMode}
-          selectedUserMessage={selectedUserMessage}
-          selectedModelIds={selectedModelIds}
-          availableModels={availableModels}
-          maxModelsPerPrompt={maxModels}
-          webSearchEnabled={webSearchOn}
-          canEnableWebSearch={canEnableWebSearch}
-          canSend={canSend}
+          modelIds={modelIds}
+          maxModels={maxModels}
+          webSearchOn={webSearchOn}
+          canUseWebSearch={canUseWebSearch}
           isSending={isSending}
-          branchContextText={branchContext.text}
-          onWebSearchClick={handleWebSearchClick}
-          onModelSelect={handleModelSelect}
-          onAddModel={addModelSlot}
-          onRemoveModel={removeModelSlot}
-          onSend={handleSend}
-          onResend={handleResend}
-          onKeyDown={handleKeyDown}
-          onClearBranchContext={() => setBranchContext(EMPTY_BRANCH)}
+          quote={quote?.text ?? null}
+          onWebSearchClick={toggleWebSearch}
+          onModelSelect={selectModel}
+          onAddModel={addModel}
+          onRemoveModel={removeModel}
+          onSend={send}
+          onResend={sendAgain}
+          onClearQuote={() => setQuote(null)}
         />
       </div>
     </div>
+  );
+}
+
+interface MessageProps {
+  message: MessageNode;
+  branches: number;
+  isTail: boolean;
+  isSending: boolean;
+  onTextSelected: (nodeId: string) => void;
+}
+
+function Message({ message, branches, isTail, isSending, onTextSelected }: MessageProps) {
+  return (
+    <article className={`msg ${message.type === 'user' ? 'msg-user' : 'msg-ai'}`}>
+      {message.branchMetadata && (
+        <p className="msg-quote">
+          <ArrowBendDownRight size={12} className="shrink-0 mt-0.5" />
+          <span>{message.branchMetadata.highlightedText}</span>
+        </p>
+      )}
+
+      {message.type === 'ai' && (
+        <div className="msg-meta">
+          <span className="msg-model">{message.model?.name ?? 'Assistant'}</span>
+          {branches > 0 && (
+            <span
+              className="msg-branches"
+              title={`${branches} ${branches === 1 ? 'branch' : 'branches'} from selected text`}
+            >
+              <GitBranch size={12} />
+              {branches}
+            </span>
+          )}
+          {message.state === 'generating' && <span className="spinner" />}
+        </div>
+      )}
+
+      <div className="msg-body markdown-content" onMouseUp={() => onTextSelected(message.id)}>
+        {message.content ? (
+          <MarkdownBody content={message.content} />
+        ) : message.state === 'generating' ? (
+          <span className="msg-muted">Thinking</span>
+        ) : null}
+      </div>
+
+      {message.truncated && message.state === 'complete' && (
+        <p className="msg-truncated">
+          <span>The reply reached the length limit.</span>
+          {isTail && (
+            <button className="btn-ghost" disabled={isSending} onClick={() => continueReply(message)}>
+              Continue
+            </button>
+          )}
+        </p>
+      )}
+
+      {message.state === 'error' && (
+        <p className="msg-error">
+          <WarningCircle size={14} className="shrink-0 mt-px" />
+          <span>{message.error || 'The reply failed.'}</span>
+        </p>
+      )}
+    </article>
   );
 }

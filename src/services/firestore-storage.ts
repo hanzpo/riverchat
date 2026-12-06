@@ -12,8 +12,12 @@ import {
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { AuthService } from './auth';
-import { CacheService } from './cache';
-import type { River, RiverMetadata, MessageNode, Settings, RiverChatData } from '../types';
+import type { River, RiverMetadata, MessageNode, Settings } from '../types';
+
+interface LocalData {
+  rivers: River[];
+  settings: Settings;
+}
 
 const STORAGE_KEY = 'riverchat_data';
 
@@ -27,13 +31,11 @@ function normalizeSettings(raw: Record<string, any> | undefined | null): Setting
     lastUsedModelId: data.lastUsedModelId || data.lastUsedModel?.id || null,
     selectedModelIds:
       data.selectedModelIds || data.lastChatSelectedModels?.map((m: { id: string }) => m.id) || [],
-    lastModelRefresh: data.lastModelRefresh ?? undefined,
     lastVisitedRiverId: data.lastVisitedRiverId || null,
     dismissedTips: data.dismissedTips || [],
     messageCount: data.messageCount || 0,
     sessionCount: data.sessionCount || 0,
     firstVisitTimestamp: data.firstVisitTimestamp ?? undefined,
-    hasSeenMultiModelPrompt: data.hasSeenMultiModelPrompt || false,
   };
 }
 
@@ -41,13 +43,11 @@ function settingsForFirestore(settings: Settings) {
   return {
     lastUsedModelId: settings.lastUsedModelId ?? null,
     selectedModelIds: settings.selectedModelIds || [],
-    lastModelRefresh: settings.lastModelRefresh ?? null,
     lastVisitedRiverId: settings.lastVisitedRiverId ?? null,
     dismissedTips: settings.dismissedTips || [],
     messageCount: settings.messageCount || 0,
     sessionCount: settings.sessionCount || 0,
     firstVisitTimestamp: settings.firstVisitTimestamp ?? null,
-    hasSeenMultiModelPrompt: settings.hasSeenMultiModelPrompt || false,
     updatedAt: serverTimestamp(),
   };
 }
@@ -127,16 +127,11 @@ async function writeRiver(uid: string, river: River): Promise<void> {
 }
 
 export class FirestoreStorageService {
-  static async getRivers(useCache: boolean = true): Promise<RiverMetadata[]> {
-    const user = await AuthService.getCurrentUserAsync();
+  static async getRivers(): Promise<RiverMetadata[]> {
+    const user = await AuthService.currentUser();
 
     if (!user) {
       return this.getLocalRivers().map(toMetadata);
-    }
-
-    if (useCache) {
-      const cached = CacheService.getCachedRiversMetadata();
-      if (cached) return cached;
     }
 
     try {
@@ -144,8 +139,6 @@ export class FirestoreStorageService {
       const rivers = snapshot.docs
         .map((d) => toMetadata(d.data() as River))
         .sort((a, b) => new Date(b.lastModified).getTime() - new Date(a.lastModified).getTime());
-
-      CacheService.cacheRiversMetadata(rivers);
       return rivers;
     } catch (error) {
       console.error('Error fetching rivers from Firestore:', error);
@@ -154,7 +147,7 @@ export class FirestoreStorageService {
   }
 
   static async getRiver(id: string): Promise<River | null> {
-    const user = await AuthService.getCurrentUserAsync();
+    const user = await AuthService.currentUser();
 
     if (!user) {
       return this.getLocalRiver(id);
@@ -186,7 +179,7 @@ export class FirestoreStorageService {
   }
 
   static async saveRiver(input: River): Promise<void> {
-    const user = await AuthService.getCurrentUserAsync();
+    const user = await AuthService.currentUser();
     const river: River = stripUndefined({ ...input, lastModified: new Date().toISOString() });
 
     if (!user) {
@@ -203,36 +196,27 @@ export class FirestoreStorageService {
         'Could not save this river to the cloud. Changes are kept in this browser only.',
         { cause: error }
       );
-    } finally {
-      CacheService.clearRiversMetadata();
     }
   }
 
   static async deleteRiver(id: string): Promise<void> {
-    const user = await AuthService.getCurrentUserAsync();
+    const user = await AuthService.currentUser();
 
     if (!user) {
       this.deleteLocalRiver(id);
       return;
     }
 
-    try {
-      await enqueue(id, async () => {
-        const nodeSnap = await getDocs(nodesRef(user.uid, id));
-        await commitInBatches(nodeSnap.docs.map((d) => (batch) => batch.delete(d.ref)));
-        await deleteDoc(riverRef(user.uid, id));
-        savedNodes.delete(id);
-      });
-    } catch (error) {
-      console.error('Error deleting river from Firestore:', error);
-      this.deleteLocalRiver(id);
-    } finally {
-      CacheService.clearRiversMetadata();
-    }
+    await enqueue(id, async () => {
+      const nodeSnap = await getDocs(nodesRef(user.uid, id));
+      await commitInBatches(nodeSnap.docs.map((d) => (batch) => batch.delete(d.ref)));
+      await deleteDoc(riverRef(user.uid, id));
+      savedNodes.delete(id);
+    });
   }
 
   static async renameRiver(id: string, name: string): Promise<void> {
-    const user = await AuthService.getCurrentUserAsync();
+    const user = await AuthService.currentUser();
     const lastModified = new Date().toISOString();
 
     if (!user) {
@@ -241,27 +225,16 @@ export class FirestoreStorageService {
       return;
     }
 
-    try {
-      await enqueue(id, () =>
-        updateDoc(riverRef(user.uid, id), { name, lastModified, updatedAt: serverTimestamp() })
-      );
-    } finally {
-      CacheService.clearRiversMetadata();
-    }
+    await enqueue(id, () =>
+      updateDoc(riverRef(user.uid, id), { name, lastModified, updatedAt: serverTimestamp() })
+    );
   }
 
-  static async getSettings(useCache: boolean = true): Promise<Settings> {
-    const user = await AuthService.getCurrentUserAsync();
+  static async getSettings(): Promise<Settings> {
+    const user = await AuthService.currentUser();
 
     if (!user) {
       return this.getLocalSettings();
-    }
-
-    if (useCache) {
-      const cached = CacheService.getCachedSettings();
-      if (cached) {
-        return cached;
-      }
     }
 
     try {
@@ -269,9 +242,7 @@ export class FirestoreStorageService {
       const settingsSnap = await getDoc(settingsRef);
 
       if (settingsSnap.exists()) {
-        const settings = normalizeSettings(settingsSnap.data());
-        CacheService.cacheSettings(settings);
-        return settings;
+        return normalizeSettings(settingsSnap.data());
       }
 
       return defaultSettings();
@@ -282,7 +253,7 @@ export class FirestoreStorageService {
   }
 
   static async saveSettings(settings: Settings): Promise<void> {
-    const user = await AuthService.getCurrentUserAsync();
+    const user = await AuthService.currentUser();
 
     if (!user) {
       this.saveLocalSettings(settings);
@@ -292,60 +263,29 @@ export class FirestoreStorageService {
     try {
       const settingsRef = doc(db, 'users', user.uid, 'settings', 'preferences');
       await setDoc(settingsRef, settingsForFirestore(settings));
-
-      CacheService.cacheSettings(settings);
     } catch (error) {
       console.error('Error saving settings to Firestore:', error);
       this.saveLocalSettings(settings);
     }
   }
 
-  static async migrateLocalDataToFirestore(): Promise<void> {
-    const user = await AuthService.getCurrentUserAsync();
-    if (!user) return;
-
-    try {
-      const localData = this.getLocalData();
-      if (!localData.rivers.length) return;
-
-      const batch = writeBatch(db);
-      let hasBatchOperations = false;
-
-      for (const river of localData.rivers) {
-        const riverRef = doc(db, 'users', user.uid, 'rivers', river.id);
-        const existingRiver = await getDoc(riverRef);
-
-        if (!existingRiver.exists()) {
-          batch.set(riverRef, { ...river, migratedAt: serverTimestamp() });
-          hasBatchOperations = true;
-        }
-      }
-
-      if (hasBatchOperations) {
-        await batch.commit();
-      }
-    } catch (error) {
-      console.error('Error migrating data to Firestore:', error);
-    }
-  }
-
-  private static getLocalData(): RiverChatData {
+  private static getLocalData(): LocalData {
     try {
       const data = localStorage.getItem(STORAGE_KEY);
       if (!data) {
-        return { rivers: [], settings: defaultSettings(), activeRiverId: null };
+        return { rivers: [], settings: defaultSettings() };
       }
-      return JSON.parse(data) as RiverChatData;
+      return JSON.parse(data) as LocalData;
     } catch (error) {
       console.warn(
         '[FirestoreStorage] Failed to read local data; falling back to empty state:',
         error
       );
-      return { rivers: [], settings: defaultSettings(), activeRiverId: null };
+      return { rivers: [], settings: defaultSettings() };
     }
   }
 
-  private static saveLocalData(data: RiverChatData): void {
+  private static saveLocalData(data: LocalData): void {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch (error) {
@@ -375,9 +315,6 @@ export class FirestoreStorageService {
   private static deleteLocalRiver(id: string): void {
     const data = this.getLocalData();
     data.rivers = data.rivers.filter((river) => river.id !== id);
-    if (data.activeRiverId === id) {
-      data.activeRiverId = null;
-    }
     this.saveLocalData(data);
   }
 
@@ -389,9 +326,5 @@ export class FirestoreStorageService {
     const data = this.getLocalData();
     data.settings = settings;
     this.saveLocalData(data);
-  }
-
-  static clearLocalData(): void {
-    localStorage.removeItem(STORAGE_KEY);
   }
 }

@@ -17,15 +17,11 @@ vi.mock('../services/firestore-storage', () => ({
   defaultSettings: () => ({ lastUsedModelId: null, selectedModelIds: [] }),
 }));
 vi.mock('../services/llm-api', () => ({ LLMAPIService: llm }));
-vi.mock('../lib/analytics', () => ({
-  analytics: { capture: vi.fn() },
-  captureException: vi.fn(),
-}));
+vi.mock('../lib/analytics', () => ({ analytics: { capture: vi.fn() } }));
 vi.mock('./subscription', () => ({
   useSubscriptionStore: {
     getState: () => ({
       tier: 'free',
-      availableModels: [],
       applyUsageUpdate: vi.fn(),
       refreshBalance: vi.fn(async () => {}),
     }),
@@ -36,6 +32,7 @@ const {
   useRiverStore,
   settleInterruptedNodes,
   pathToNode,
+  focusedNodeId,
   collectSubtree,
   positionForNewNode,
   INTERRUPTED_MESSAGE,
@@ -59,12 +56,12 @@ function river(nodes: MessageNode[]): River {
 }
 
 function loadRiver(r: River) {
-  useRiverStore.setState({ currentRiver: r, selectedNodeId: null, isInitializing: false });
+  useRiverStore.setState({ currentRiver: r, focus: { kind: 'none' }, status: 'ready' });
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useRiverStore.setState({ currentRiver: null, selectedNodeId: null, isInitializing: true });
+  useRiverStore.setState({ currentRiver: null, focus: { kind: 'none' }, status: 'idle' });
 });
 
 describe('pure helpers', () => {
@@ -78,9 +75,9 @@ describe('pure helpers', () => {
 
   it('builds the path from root to node', () => {
     const r = river([node('a', null), node('b', 'a'), node('c', 'b'), node('d', 'a')]);
-    expect(pathToNode(r, 'c').map((n) => n.id)).toEqual(['a', 'b', 'c']);
-    expect(pathToNode(r, null)).toEqual([]);
-    expect(pathToNode(null, 'c')).toEqual([]);
+    expect(pathToNode(r.nodes, 'c').map((n) => n.id)).toEqual(['a', 'b', 'c']);
+    expect(pathToNode(r.nodes, null)).toEqual([]);
+    expect(pathToNode(undefined, 'c')).toEqual([]);
   });
 
   it('collects a node and all its descendants', () => {
@@ -121,7 +118,7 @@ describe('river store', () => {
     loadRiver(river([node('a', null, { position: { x: 0, y: 0 } })]));
     const branch = useRiverStore.getState().createBranchNode('a', 'quoted', 'Why?');
     const state = useRiverStore.getState();
-    expect(state.selectedNodeId).toBe(branch.id);
+    expect(focusedNodeId(state.focus)).toBe(branch.id);
     expect(state.currentRiver!.nodes[branch.id]!.branchMetadata).toEqual({
       sourceNodeId: 'a',
       highlightedText: 'quoted',
@@ -131,17 +128,17 @@ describe('river store', () => {
 
   it('deletes a subtree and clears selection and root', () => {
     loadRiver(river([node('a', null), node('b', 'a'), node('c', 'b'), node('z', null)]));
-    useRiverStore.setState({ selectedNodeId: 'c' });
+    useRiverStore.setState({ focus: { kind: 'node', id: 'c' } });
     useRiverStore.getState().deleteNode('a');
     const state = useRiverStore.getState();
     expect(Object.keys(state.currentRiver!.nodes)).toEqual(['z']);
-    expect(state.selectedNodeId).toBeNull();
+    expect(focusedNodeId(state.focus)).toBeNull();
     expect(state.currentRiver!.rootNodeId).toBe('z');
   });
 
   it('streams tokens into a reply node', async () => {
     loadRiver(river([node('a', null)]));
-    llm.streamResponse.mockImplementation(async (_m, _p, _n, _w, onToken, onComplete) => {
+    llm.streamResponse.mockImplementation(async (_m, _p, _w, onToken, onComplete) => {
       onToken('Hel');
       onToken('lo');
       onComplete();
@@ -152,13 +149,13 @@ describe('river store', () => {
     expect(reply.content).toBe('Hello');
     expect(reply.state).toBe('complete');
     expect(reply.model).toEqual(model);
-    expect(state.selectedNodeId).toBe(reply.id);
+    expect(focusedNodeId(state.focus)).toBe(reply.id);
     expect(state.settings.lastUsedModelId).toBe('test/model');
   });
 
   it('marks a reply as failed when the stream ends early', async () => {
     loadRiver(river([node('a', null)]));
-    llm.streamResponse.mockImplementation(async (_m, _p, _n, _w, onToken) => onToken('Par'));
+    llm.streamResponse.mockImplementation(async (_m, _p, _w, onToken) => onToken('Par'));
     await useRiverStore.getState().generateAIResponse('a', model);
     const reply = Object.values(useRiverStore.getState().currentRiver!.nodes).find(
       (n) => n.type === 'ai'
@@ -170,7 +167,7 @@ describe('river store', () => {
 
   it('records stream errors on the reply', async () => {
     loadRiver(river([node('a', null)]));
-    llm.streamResponse.mockImplementation(async (_m, _p, _n, _w, _t, _c, onError) =>
+    llm.streamResponse.mockImplementation(async (_m, _p, _w, _t, _c, onError) =>
       onError('Out of credits')
     );
     await useRiverStore.getState().generateAIResponse('a', model);
@@ -207,8 +204,18 @@ describe('river store', () => {
       expect(useRiverStore.getState().saveError).toBeNull();
     });
 
-    it('does not save while initializing', async () => {
-      useRiverStore.setState({ currentRiver: river([node('a', null)]), isInitializing: true });
+    it('saves pending edits before switching to a new river', async () => {
+      loadRiver(river([node('a', null)]));
+      useRiverStore.getState().createUserNode('unsaved', 'a');
+      await useRiverStore.getState().createRiver('Next');
+      const saved = storage.saveRiver.mock.calls.map((c) => c[0]);
+      const old = saved.find((r) => r.id === 'r1')!;
+      expect(Object.keys(old.nodes)).toHaveLength(2);
+      expect(saved.some((r) => r.name === 'Next')).toBe(true);
+    });
+
+    it('does not save while loading', async () => {
+      useRiverStore.setState({ currentRiver: river([node('a', null)]), status: 'loading' });
       useRiverStore.getState().createUserNode('one', 'a');
       await vi.advanceTimersByTimeAsync(1500);
       expect(storage.saveRiver).not.toHaveBeenCalled();

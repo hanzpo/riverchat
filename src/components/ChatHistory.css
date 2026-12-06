@@ -58,20 +58,10 @@
 
 .msg {
   border-radius: 12px;
-  cursor: pointer;
-  transition: background-color 0.12s var(--ease-in-out);
 }
 
 .msg-ai {
   padding: 10px 12px;
-}
-
-.msg-ai:hover {
-  background: rgba(255, 255, 255, 0.025);
-}
-
-.msg-ai.is-selected {
-  background: var(--color-background-hover);
 }
 
 .msg-user {
@@ -80,15 +70,6 @@
   margin: 8px 0;
   padding: 10px 14px;
   background: var(--color-background-tertiary);
-  border: 1px solid transparent;
-}
-
-.msg-user:hover {
-  border-color: var(--color-border-light);
-}
-
-.msg-user.is-selected {
-  border-color: var(--color-primary);
 }
 
 .msg-meta {

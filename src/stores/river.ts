@@ -1,18 +1,24 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import type { River, RiverMetadata, MessageNode, LLMModel, Settings } from '../types';
-import { DEFAULT_MODEL_ID } from '../types';
 import { FirestoreStorageService, defaultSettings } from '../services/firestore-storage';
 import { LLMAPIService } from '../services/llm-api';
-import { analytics, captureException } from '../lib/analytics';
+import { analytics } from '../lib/analytics';
 import { debounce } from '../lib/debounce';
+import { DEFAULT_MODEL_ID, resolveModelIds } from '../config/models';
 import { useSubscriptionStore } from './subscription';
 
 export const INTERRUPTED_MESSAGE = 'The response was interrupted before it finished.';
 
-export const NODE_WIDTH = 300;
+const NODE_WIDTH = 300;
 const NODE_GAP_X = 60;
 const NODE_GAP_Y = 60;
+
+export type Focus = { kind: 'none' } | { kind: 'node'; id: string } | { kind: 'new-thread' };
+
+const NO_FOCUS: Focus = { kind: 'none' };
+
+export type LoadStatus = 'idle' | 'loading' | 'ready';
 
 export function settleInterruptedNodes(river: River): River {
   for (const node of Object.values(river.nodes)) {
@@ -24,7 +30,7 @@ export function settleInterruptedNodes(river: River): River {
   return river;
 }
 
-export function estimateNodeHeight(node: MessageNode): number {
+function estimateNodeHeight(node: MessageNode): number {
   const lines = Math.min(4, Math.ceil((node.content.length || 1) / 40));
   return 56 + lines * 20 + (node.branchMetadata ? 44 : 0);
 }
@@ -72,29 +78,48 @@ export function collectSubtree(river: River, nodeId: string): Set<string> {
   return result;
 }
 
-export function pathToNode(river: River | null, nodeId: string | null): MessageNode[] {
-  if (!river || !nodeId) return [];
+export function pathToNode(
+  nodes: Record<string, MessageNode> | undefined,
+  nodeId: string | null
+): MessageNode[] {
+  if (!nodes || !nodeId) return [];
   const path: MessageNode[] = [];
-  let node: MessageNode | undefined = river.nodes[nodeId];
+  let node: MessageNode | undefined = nodes[nodeId];
   while (node) {
     path.unshift(node);
-    node = node.parentId ? river.nodes[node.parentId] : undefined;
+    node = node.parentId ? nodes[node.parentId] : undefined;
   }
   return path;
 }
 
+export function focusedNodeId(focus: Focus): string | null {
+  return focus.kind === 'node' ? focus.id : null;
+}
+
+function validModelIds(settings: Settings): string[] {
+  const valid = resolveModelIds(settings.selectedModelIds).map((m) => m.id);
+  if (valid.length > 0) return valid;
+  return resolveModelIds([settings.lastUsedModelId ?? '']).length > 0
+    ? [settings.lastUsedModelId!]
+    : [DEFAULT_MODEL_ID];
+}
+
+function toMetadata(river: River): RiverMetadata {
+  const { nodes, ...meta } = river;
+  return { ...meta, nodeCount: Object.keys(nodes).length };
+}
+
 type NewNode = Omit<MessageNode, 'id' | 'timestamp' | 'position'>;
 
-interface RiverState {
+export interface RiverState {
+  status: LoadStatus;
   currentRiver: River | null;
   settings: Settings;
-  selectedNodeId: string | null;
+  focus: Focus;
   allRivers: RiverMetadata[];
-  isLoading: boolean;
-  isInitializing: boolean;
   saveError: string | null;
 
-  refreshRivers: (forceRefresh?: boolean) => Promise<void>;
+  initialize: () => Promise<void>;
   createRiver: (name: string) => Promise<River>;
   loadRiver: (riverId: string) => Promise<boolean>;
   deleteRiver: (riverId: string) => Promise<void>;
@@ -104,15 +129,13 @@ interface RiverState {
   setBranchMetadata: (nodeId: string, metadata: MessageNode['branchMetadata']) => void;
   generateAIResponse: (userNodeId: string, model: LLMModel, webSearch?: boolean) => Promise<void>;
   deleteNode: (nodeId: string) => void;
-  updateNodePosition: (nodeId: string, position: { x: number; y: number }) => void;
-  updateNodePositionsBatch: (
+  updateNodePositions: (
     updates: Array<{ nodeId: string; position: { x: number; y: number } }>
   ) => void;
-  updateSettings: (newSettings: Partial<Settings>, immediate?: boolean) => Promise<void>;
-  patchSettings: (patch: Partial<Settings>) => void;
+  updateSettings: (patch: Partial<Settings>) => void;
+  setFocus: (focus: Focus) => void;
   selectNode: (nodeId: string | null) => void;
   clearState: () => void;
-  initialize: (forceRefresh?: boolean) => Promise<void>;
 }
 
 const activeStreamControllers = new Set<AbortController>();
@@ -122,8 +145,8 @@ function abortActiveStreams() {
   activeStreamControllers.clear();
 }
 
-let pendingForceRefresh = false;
-let initPromise: Promise<void> | null = null;
+let initRun: Promise<void> | null = null;
+let initAgain = false;
 
 export const useRiverStore = create<RiverState>()(
   immer((set, get) => {
@@ -152,46 +175,58 @@ export const useRiverStore = create<RiverState>()(
       });
     }
 
-    async function validateSelectedModels() {
-      const models = useSubscriptionStore.getState().availableModels;
-      if (models.length === 0) return;
-
-      const availableIds = new Set(models.map((m) => m.id));
-      const currentIds = get().settings.selectedModelIds || [];
-      const validIds = currentIds.filter((id) => availableIds.has(id));
-
-      if (validIds.length === 0) {
-        const fallback = models.find((m) => m.id === DEFAULT_MODEL_ID) ?? models[0]!;
-        set((s) => {
-          s.settings.selectedModelIds = [fallback.id];
+    async function load() {
+      set({ status: 'loading' });
+      abortActiveStreams();
+      saveRiverDebounced.cancel();
+      saveSettingsDebounced.cancel();
+      try {
+        const [settings, rivers] = await Promise.all([
+          FirestoreStorageService.getSettings(),
+          FirestoreStorageService.getRivers(),
+        ]);
+        set({
+          settings: { ...settings, selectedModelIds: validModelIds(settings) },
+          allRivers: rivers,
+          currentRiver: null,
+          focus: NO_FOCUS,
         });
-        await FirestoreStorageService.saveSettings(get().settings);
-      } else if (validIds.length !== currentIds.length) {
-        set((s) => {
-          s.settings.selectedModelIds = validIds;
-        });
-        await FirestoreStorageService.saveSettings(get().settings);
+        const target =
+          rivers.find((r) => r.id === settings.lastVisitedRiverId)?.id ?? rivers[0]?.id;
+        if (target) await get().loadRiver(target);
+      } catch (error) {
+        console.error('[river] Failed to load:', error);
+      } finally {
+        set({ status: 'ready' });
       }
-      set((s) => {
-        s.settings.lastModelRefresh = Date.now();
-      });
     }
 
     return {
+      status: 'idle',
       currentRiver: null,
       settings: defaultSettings(),
-      selectedNodeId: null,
+      focus: NO_FOCUS,
       allRivers: [],
-      isLoading: false,
-      isInitializing: true,
       saveError: null,
 
-      async refreshRivers(forceRefresh = false) {
-        const rivers = await FirestoreStorageService.getRivers(!forceRefresh);
-        set({ allRivers: rivers });
+      initialize() {
+        if (initRun) {
+          initAgain = true;
+          return initRun;
+        }
+        initRun = (async () => {
+          do {
+            initAgain = false;
+            await load();
+          } while (initAgain);
+          initRun = null;
+        })();
+        return initRun;
       },
 
       async createRiver(name) {
+        abortActiveStreams();
+        const pendingSave = saveRiverDebounced.flush();
         const now = new Date().toISOString();
         const river: River = {
           id: crypto.randomUUID(),
@@ -201,35 +236,28 @@ export const useRiverStore = create<RiverState>()(
           nodes: {},
           rootNodeId: null,
         };
-
-        await FirestoreStorageService.saveRiver(river);
         set((s) => {
           s.currentRiver = river;
-          s.selectedNodeId = null;
+          s.focus = NO_FOCUS;
           s.settings.lastVisitedRiverId = river.id;
+          s.allRivers.unshift(toMetadata(river));
         });
-        await FirestoreStorageService.saveSettings(get().settings);
-        await get().refreshRivers(true);
-
-        analytics.capture('river_created', { river_id: river.id, river_name: name });
-        return get().currentRiver ?? river;
+        analytics.capture('river_created', { river_id: river.id });
+        await Promise.all([pendingSave, FirestoreStorageService.saveRiver(river)]);
+        return river;
       },
 
       async loadRiver(riverId) {
         abortActiveStreams();
-
+        await saveRiverDebounced.flush();
         const river = await FirestoreStorageService.getRiver(riverId);
         if (!river) return false;
 
         set((s) => {
           s.currentRiver = settleInterruptedNodes(river);
-          s.selectedNodeId = null;
+          s.focus = NO_FOCUS;
           s.settings.lastVisitedRiverId = riverId;
         });
-        if (!get().isInitializing) {
-          await FirestoreStorageService.saveSettings(get().settings);
-        }
-
         analytics.capture('river_loaded', {
           river_id: riverId,
           node_count: Object.keys(river.nodes).length,
@@ -238,37 +266,36 @@ export const useRiverStore = create<RiverState>()(
       },
 
       async deleteRiver(riverId) {
-        const river = get().allRivers.find((r) => r.id === riverId);
-        const nodeCount = river?.nodeCount ?? 0;
-
-        await FirestoreStorageService.deleteRiver(riverId);
+        const nodeCount = get().allRivers.find((r) => r.id === riverId)?.nodeCount ?? 0;
         if (get().currentRiver?.id === riverId) {
           abortActiveStreams();
           saveRiverDebounced.cancel();
-          set({ currentRiver: null, selectedNodeId: null });
         }
-        if (get().settings.lastVisitedRiverId === riverId) {
-          set((s) => {
-            s.settings.lastVisitedRiverId = null;
-          });
-          await FirestoreStorageService.saveSettings(get().settings);
-        }
-        await get().refreshRivers(true);
-
+        await FirestoreStorageService.deleteRiver(riverId);
+        set((s) => {
+          s.allRivers = s.allRivers.filter((r) => r.id !== riverId);
+          if (s.currentRiver?.id === riverId) {
+            s.currentRiver = null;
+            s.focus = NO_FOCUS;
+          }
+          if (s.settings.lastVisitedRiverId === riverId) s.settings.lastVisitedRiverId = null;
+        });
         analytics.capture('river_deleted', { river_id: riverId, node_count: nodeCount });
       },
 
       async renameRiver(riverId, newName) {
-        if (get().currentRiver?.id === riverId) {
-          set((s) => {
-            if (s.currentRiver) s.currentRiver.name = newName;
-          });
+        set((s) => {
+          if (s.currentRiver?.id === riverId) s.currentRiver.name = newName;
+          const meta = s.allRivers.find((r) => r.id === riverId);
+          if (meta) meta.name = newName;
+        });
+        const current = get().currentRiver;
+        if (current?.id === riverId) {
           saveRiverDebounced.cancel();
-          await FirestoreStorageService.saveRiver(get().currentRiver!);
+          await FirestoreStorageService.saveRiver(current);
         } else {
           await FirestoreStorageService.renameRiver(riverId, newName);
         }
-        await get().refreshRivers(true);
       },
 
       createUserNode(content, parentId = null) {
@@ -287,11 +314,10 @@ export const useRiverStore = create<RiverState>()(
           state: 'complete',
           branchMetadata: { sourceNodeId, highlightedText, elaborationPrompt: prompt },
         });
-        set({ selectedNodeId: node.id });
+        set({ focus: { kind: 'node', id: node.id } });
 
         analytics.capture('branch_created', {
           river_id: river.id,
-          source_node_id: sourceNodeId,
           highlighted_text_length: highlightedText.length,
           prompt_length: prompt.length,
         });
@@ -320,7 +346,7 @@ export const useRiverStore = create<RiverState>()(
           model,
         });
         set((s) => {
-          s.selectedNodeId = aiNode.id;
+          s.focus = { kind: 'node', id: aiNode.id };
           s.settings.lastUsedModelId = model.id;
         });
 
@@ -328,19 +354,19 @@ export const useRiverStore = create<RiverState>()(
         const controller = new AbortController();
         activeStreamControllers.add(controller);
         const startTime = Date.now();
-        const subscription = useSubscriptionStore.getState();
 
         analytics.capture('ai_response_requested', {
           river_id: riverId,
           model: model.id,
           web_search_enabled: webSearchEnabled,
           message_length: userNode.content.length,
-          tier: subscription.tier,
+          tier: useSubscriptionStore.getState().tier,
         });
 
         let pending = '';
         let flushHandle: number | null = null;
         const flush = () => {
+          if (flushHandle !== null) cancelAnimationFrame(flushHandle);
           flushHandle = null;
           if (!pending) return;
           const chunk = pending;
@@ -352,15 +378,13 @@ export const useRiverStore = create<RiverState>()(
 
         await LLMAPIService.streamResponse(
           model,
-          userNode,
-          get().currentRiver?.nodes ?? river.nodes,
+          pathToNode(get().currentRiver?.nodes ?? river.nodes, userNodeId),
           webSearchEnabled,
           (token) => {
             pending += token;
             if (flushHandle === null) flushHandle = requestAnimationFrame(flush);
           },
           (usage, truncated) => {
-            activeStreamControllers.delete(controller);
             flush();
             let length = 0;
             updateLiveNode(riverId, aiNode.id, (node) => {
@@ -368,7 +392,6 @@ export const useRiverStore = create<RiverState>()(
               if (truncated) node.truncated = true;
               length = node.content.length;
             });
-            if (get().currentRiver?.id !== riverId) return;
             if (usage) useSubscriptionStore.getState().applyUsageUpdate(usage);
             analytics.capture('ai_response_completed', {
               river_id: riverId,
@@ -380,25 +403,16 @@ export const useRiverStore = create<RiverState>()(
             });
           },
           (error) => {
-            activeStreamControllers.delete(controller);
             flush();
             void useSubscriptionStore.getState().refreshBalance();
-            if (get().currentRiver?.id !== riverId) return;
             updateLiveNode(riverId, aiNode.id, (node) => {
               node.state = 'error';
               node.error = error;
-            });
-            captureException(new Error(error), {
-              context: 'ai_response_generation',
-              river_id: riverId,
-              model: model.id,
-              web_search_enabled: webSearchEnabled,
             });
           },
           controller.signal
         );
 
-        if (flushHandle !== null) cancelAnimationFrame(flushHandle);
         flush();
         activeStreamControllers.delete(controller);
         updateLiveNode(riverId, aiNode.id, (node) => {
@@ -418,21 +432,14 @@ export const useRiverStore = create<RiverState>()(
           const r = s.currentRiver;
           if (!r) return;
           for (const id of toDelete) delete r.nodes[id];
-          if (s.selectedNodeId && toDelete.has(s.selectedNodeId)) s.selectedNodeId = null;
+          if (s.focus.kind === 'node' && toDelete.has(s.focus.id)) s.focus = NO_FOCUS;
           if (r.rootNodeId && toDelete.has(r.rootNodeId)) {
             r.rootNodeId = Object.values(r.nodes).find((n) => !n.parentId)?.id ?? null;
           }
         });
       },
 
-      updateNodePosition(nodeId, position) {
-        set((s) => {
-          const node = s.currentRiver?.nodes[nodeId];
-          if (node) node.position = position;
-        });
-      },
-
-      updateNodePositionsBatch(updates) {
+      updateNodePositions(updates) {
         set((s) => {
           for (const { nodeId, position } of updates) {
             const node = s.currentRiver?.nodes[nodeId];
@@ -441,85 +448,25 @@ export const useRiverStore = create<RiverState>()(
         });
       },
 
-      async updateSettings(newSettings, immediate = false) {
-        set((s) => {
-          Object.assign(s.settings, newSettings);
-        });
-        if (immediate) saveSettingsDebounced.cancel();
-        await FirestoreStorageService.saveSettings(get().settings);
-      },
-
-      patchSettings(patch) {
+      updateSettings(patch) {
         set((s) => {
           Object.assign(s.settings, patch);
         });
       },
 
+      setFocus(focus) {
+        set({ focus });
+      },
+
       selectNode(nodeId) {
-        set({ selectedNodeId: nodeId });
+        set({ focus: nodeId ? { kind: 'node', id: nodeId } : NO_FOCUS });
       },
 
       clearState() {
         abortActiveStreams();
         saveRiverDebounced.cancel();
         saveSettingsDebounced.cancel();
-        set({ currentRiver: null, selectedNodeId: null, saveError: null });
-      },
-
-      async initialize(forceRefresh = false) {
-        if (get().isLoading) {
-          if (forceRefresh) pendingForceRefresh = true;
-          if (initPromise) await initPromise;
-          return;
-        }
-
-        set({ isLoading: true, isInitializing: true });
-        saveRiverDebounced.cancel();
-        saveSettingsDebounced.cancel();
-
-        initPromise = (async () => {
-          try {
-            const subscription = useSubscriptionStore.getState();
-            const backgroundRefresh = Promise.all([
-              subscription.refreshBalance(),
-              subscription.refreshModels(),
-            ]);
-
-            const [loadedSettings] = await Promise.all([
-              FirestoreStorageService.getSettings(!forceRefresh),
-              get().refreshRivers(forceRefresh),
-            ]);
-            set({ settings: loadedSettings });
-
-            void backgroundRefresh.then(() =>
-              validateSelectedModels().catch((error) =>
-                console.error('[river] Failed to validate selected models:', error)
-              )
-            );
-
-            const rivers = get().allRivers;
-            if (rivers.length > 0) {
-              const lastVisitedId = get().settings.lastVisitedRiverId;
-              const target =
-                lastVisitedId && rivers.some((r) => r.id === lastVisitedId)
-                  ? lastVisitedId
-                  : rivers[0]!.id;
-              await get().loadRiver(target);
-            } else {
-              set({ currentRiver: null });
-            }
-          } catch (error) {
-            console.error('Failed to initialize:', error);
-          } finally {
-            set({ isLoading: false, isInitializing: false });
-            if (pendingForceRefresh) {
-              pendingForceRefresh = false;
-              await get().initialize(true);
-            }
-          }
-        })();
-
-        await initPromise;
+        set({ currentRiver: null, focus: NO_FOCUS, saveError: null });
       },
     };
   })
@@ -531,25 +478,29 @@ const saveRiverDebounced = debounce(async (river: River) => {
     useRiverStore.setState({ saveError: null });
   } catch (error) {
     useRiverStore.setState({
-      saveError: error instanceof Error ? error.message : 'Could not save this river to the cloud.',
+      saveError: error instanceof Error ? error.message : 'Could not save this river.',
     });
   }
 }, 1000);
 
 const saveSettingsDebounced = debounce((settings: Settings) => {
   void FirestoreStorageService.saveSettings(settings);
-}, 2000);
+}, 1000);
 
 useRiverStore.subscribe((state, prev) => {
-  if (state.isInitializing) return;
+  if (state.status !== 'ready' || prev.status !== 'ready') return;
   if (state.currentRiver && state.currentRiver !== prev.currentRiver) {
-    const switched = state.currentRiver.id !== prev.currentRiver?.id;
-    if (!switched) saveRiverDebounced(state.currentRiver);
+    if (state.currentRiver.id === prev.currentRiver?.id) saveRiverDebounced(state.currentRiver);
   }
-  if (state.settings !== prev.settings && !prev.isInitializing) {
-    saveSettingsDebounced(state.settings);
-  }
+  if (state.settings !== prev.settings) saveSettingsDebounced(state.settings);
 });
 
-export const selectCurrentPath = (s: Pick<RiverState, 'currentRiver' | 'selectedNodeId'>) =>
-  pathToNode(s.currentRiver, s.selectedNodeId);
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    void saveRiverDebounced.flush();
+    void saveSettingsDebounced.flush();
+  });
+}
+
+export const selectCurrentPath = (s: Pick<RiverState, 'currentRiver' | 'focus'>) =>
+  pathToNode(s.currentRiver?.nodes, focusedNodeId(s.focus));

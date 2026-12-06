@@ -1,29 +1,28 @@
 import { create } from 'zustand';
-import type { SubscriptionTier, LLMModel, ModelCategory, UsageMetadata } from '../types';
-import { CATEGORY_MIN_TIER } from '../types';
+import type { SubscriptionTier, LLMModel, UsageMetadata } from '../types';
+import { TIER_CONFIGS, tierCanAccessCategory } from '../../functions/src/config/tiers';
+import type { PaidTier } from '../../functions/src/config/tiers';
 import {
   callGetBalance,
-  callGetModels,
   callCreateCheckout,
   callCreateTopupCheckout,
   callCreatePortalSession,
 } from '../services/cloud-functions';
-import { FALLBACK_MODELS } from '../config/models';
 
-const TIER_ORDER: Record<SubscriptionTier, number> = { free: 0, pro: 1, max: 2 };
+export type { PaidTier };
 
-interface SubscriptionState {
+interface Balance {
   tier: SubscriptionTier;
   subscriptionCredits: number;
   prepaidCredits: number;
   currentPeriodEnd: number | null;
-  availableModels: LLMModel[];
-  isLoadingBalance: boolean;
-  isLoadingModels: boolean;
+}
+
+interface SubscriptionState extends Balance {
+  balanceLoaded: boolean;
   refreshBalance: () => Promise<void>;
-  refreshModels: () => Promise<void>;
   applyUsageUpdate: (usage: UsageMetadata) => void;
-  upgradeToTier: (tier: 'pro' | 'max') => Promise<void>;
+  upgradeToTier: (tier: PaidTier) => Promise<void>;
   buyCredits: (amountCents: number) => Promise<void>;
   openBillingPortal: () => Promise<void>;
 }
@@ -46,12 +45,9 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   subscriptionCredits: 0,
   prepaidCredits: 0,
   currentPeriodEnd: null,
-  availableModels: FALLBACK_MODELS,
-  isLoadingBalance: false,
-  isLoadingModels: false,
+  balanceLoaded: false,
 
   async refreshBalance() {
-    set({ isLoadingBalance: true });
     try {
       const balance = await callGetBalance();
       set({
@@ -59,24 +55,10 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
         subscriptionCredits: balance.subscriptionCredits,
         prepaidCredits: balance.prepaidCredits,
         currentPeriodEnd: balance.currentPeriodEnd,
+        balanceLoaded: true,
       });
     } catch (error) {
       console.error('[Subscription] Failed to refresh balance:', error);
-    } finally {
-      set({ isLoadingBalance: false });
-    }
-  },
-
-  async refreshModels() {
-    set({ isLoadingModels: true });
-    try {
-      const models = await callGetModels();
-      set({ availableModels: models.length > 0 ? models : FALLBACK_MODELS });
-    } catch (error) {
-      console.error('[Subscription] Failed to load models, using fallback catalog:', error);
-      set({ availableModels: FALLBACK_MODELS });
-    } finally {
-      set({ isLoadingModels: false });
     }
   },
 
@@ -104,30 +86,31 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   },
 }));
 
-type Slice = Pick<SubscriptionState, 'tier' | 'subscriptionCredits' | 'prepaidCredits'>;
-
-export const totalBalance = (s: Slice) => s.subscriptionCredits + s.prepaidCredits;
-
-export const canAccessCategory = (tier: SubscriptionTier, category: ModelCategory) =>
-  TIER_ORDER[tier] >= TIER_ORDER[CATEGORY_MIN_TIER[category]];
+const totalBalance = (s: Pick<Balance, 'subscriptionCredits' | 'prepaidCredits'>) =>
+  s.subscriptionCredits + s.prepaidCredits;
 
 export const canAccessModel = (tier: SubscriptionTier, model: LLMModel) =>
-  canAccessCategory(tier, model.category);
+  tierCanAccessCategory(tier, model.category);
 
-export const maxModelsPerPrompt = (tier: SubscriptionTier) =>
-  tier === 'free' ? 2 : tier === 'pro' ? 5 : Infinity;
+export const maxModelsPerPrompt = (tier: SubscriptionTier) => TIER_CONFIGS[tier].maxModelsPerPrompt;
 
-export const webSearchAllowed = (tier: SubscriptionTier) => tier !== 'free';
+export const webSearchAllowed = (tier: SubscriptionTier) => TIER_CONFIGS[tier].webSearchEnabled;
 
-export const isLowBalance = (s: Slice) =>
-  s.tier === 'free' && totalBalance(s) > 0 && totalBalance(s) < 50;
+export type CreditLevel = 'ok' | 'low' | 'critical' | 'empty';
 
-export const isCriticalBalance = (s: Slice) =>
-  s.tier === 'free' && totalBalance(s) > 0 && totalBalance(s) < 10;
+export function creditLevel(s: Balance & { balanceLoaded: boolean }): CreditLevel {
+  if (!s.balanceLoaded || s.tier !== 'free') return 'ok';
+  const total = totalBalance(s);
+  if (total <= 0) return 'empty';
+  if (total < 10) return 'critical';
+  if (total < 50) return 'low';
+  return 'ok';
+}
 
-export const isZeroBalance = (s: Slice) => totalBalance(s) <= 0;
+export const formatCents = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
-export const formatCents = (cents: number) => (cents / 100).toFixed(2);
+export const planLabel = (tier: SubscriptionTier) =>
+  `${TIER_CONFIGS[tier].name} · ${formatCents(TIER_CONFIGS[tier].priceCents).replace('.00', '')}/mo`;
 
 export function daysUntil(epochMs: number | null): number | null {
   if (!epochMs) return null;

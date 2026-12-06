@@ -7,353 +7,192 @@ import {
   signInAnonymously,
   linkWithPopup,
   type User,
-  type UserCredential,
   type OAuthCredential,
 } from 'firebase/auth';
-import {
-  doc,
-  setDoc,
-  getDoc,
-  serverTimestamp,
-  Timestamp,
-  type FieldValue,
-} from 'firebase/firestore';
+import { doc, setDoc, getDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { auth, db } from '../config/firebase';
-import { CacheService } from './cache';
 import { analytics } from '../lib/analytics';
 import type { SubscriptionTier } from '../types';
-
-/**
- * Profile timestamp fields are:
- * - written as serverTimestamp() sentinels or Timestamp instances (FieldValue | Timestamp)
- * - read back from Firestore as Timestamp
- * - plain { seconds, nanoseconds } objects after a round-trip through the
- *   localStorage cache (JSON serialization strips the Timestamp prototype)
- */
-export type ProfileTimestamp = Timestamp | FieldValue | { seconds: number; nanoseconds: number };
 
 export interface UserProfile {
   uid: string;
   email: string;
   displayName?: string;
-  createdAt: ProfileTimestamp;
-  lastLoginAt: ProfileTimestamp;
   subscriptionTier: SubscriptionTier;
-  stripeCustomerId: string | null;
-  stripeSubscriptionId: string | null;
-  subscriptionCredits: number; // cents
-  prepaidCredits: number; // cents
-  creditEpoch: number;
-  currentPeriodStart: ProfileTimestamp;
-  currentPeriodEnd: ProfileTimestamp;
+  createdAt?: unknown;
 }
 
-export class AuthService {
-  // Credential captured from a failed linkWithPopup, reused for force sign-in
-  private static pendingCredential: OAuthCredential | null = null;
+export interface CachedUser {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  isAnonymous: boolean;
+}
 
-  static async signInWithGoogle(forceSignIn: boolean = false): Promise<UserCredential> {
-    try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
+export type SignInErrorKind = 'cancelled' | 'conflict' | 'failed';
 
-      const currentUser = auth.currentUser;
-      let userCredential: UserCredential;
-      let wasAnonymous = false;
+export class SignInError extends Error {
+  readonly kind: SignInErrorKind;
 
-      if (forceSignIn && this.pendingCredential) {
-        // Reuse the credential from the failed link attempt — no second popup
-        userCredential = await signInWithCredential(auth, this.pendingCredential);
-        this.pendingCredential = null;
-        wasAnonymous = true;
-      } else if (currentUser && currentUser.isAnonymous && !forceSignIn) {
-        // Link anonymous account to Google — preserves UID and all data
-        try {
-          userCredential = await linkWithPopup(currentUser, provider);
-          wasAnonymous = true;
-        } catch (linkError: any) {
-          if (linkError.code === 'auth/credential-already-in-use') {
-            // Capture the credential so we can reuse it without another popup
-            this.pendingCredential = GoogleAuthProvider.credentialFromError(linkError);
-            const error = new Error(
-              'This Google account is already registered. Signing in will switch to that account and your current conversations and credits will not be carried over.'
-            );
-            (error as any).code = 'auth/credential-already-in-use';
-            throw error;
-          } else {
-            throw linkError;
-          }
-        }
-      } else {
-        userCredential = await signInWithPopup(auth, provider);
-        if (forceSignIn) {
-          wasAnonymous = true;
-        }
-      }
-
-      const existingProfile = await this.getUserProfile(userCredential.user.uid);
-
-      if (!existingProfile) {
-        try {
-          await this.createUserProfile(userCredential.user);
-        } catch (profileError: any) {
-          console.error('Error creating profile for Google user:', profileError);
-        }
-      } else if (wasAnonymous) {
-        // Update profile with Google display info after linking
-        await this.updateProfileWithGoogleInfo(userCredential.user);
-      } else {
-        await this.updateLastLogin(userCredential.user.uid);
-      }
-
-      CacheService.cacheAuthState(userCredential.user);
-
-      // If the profile was just created or just merged with Google info, the
-      // cached copy (and `existingProfile`) is stale — bypass the cache.
-      const profile =
-        !existingProfile || wasAnonymous
-          ? await this.getUserProfile(userCredential.user.uid, false)
-          : existingProfile;
-      if (profile) {
-        analytics.identify(userCredential.user.uid, profile);
-        analytics.capture('user_signed_in', {
-          method: 'google',
-          is_new_user: !existingProfile,
-          was_anonymous: wasAnonymous,
-        });
-      }
-
-      return userCredential;
-    } catch (error: any) {
-      console.error('Google sign-in error:', error);
-
-      if (error.code === 'auth/popup-closed-by-user') {
-        throw new Error('Sign-in cancelled. You closed the popup window.', { cause: error });
-      }
-      if (error.code === 'auth/popup-blocked') {
-        throw new Error(
-          'Pop-up was blocked by your browser. Please enable pop-ups for this site and try again.',
-          { cause: error }
-        );
-      }
-      if (error.code === 'auth/cancelled-popup-request') {
-        throw new Error('Sign-in cancelled. Please try again.', { cause: error });
-      }
-      if (error.code === 'auth/credential-already-in-use') {
-        throw error;
-      }
-
-      throw new Error(this.getAuthErrorMessage(error.code), { cause: error });
-    }
+  constructor(kind: SignInErrorKind, message: string) {
+    super(message);
+    this.kind = kind;
   }
+}
 
-  static async signInAnonymouslyIfNeeded(): Promise<User | null> {
-    if (auth.currentUser) return auth.currentUser;
+const AUTH_CACHE_KEY = 'riverchat:user';
+const CANCEL_CODES = new Set([
+  'auth/popup-closed-by-user',
+  'auth/cancelled-popup-request',
+  'auth/user-cancelled',
+]);
+
+const ERROR_MESSAGES: Record<string, string> = {
+  'auth/popup-blocked': 'The browser blocked the sign-in window. Allow pop-ups and try again.',
+  'auth/network-request-failed': 'No connection. Check your network and try again.',
+  'auth/too-many-requests': 'Too many attempts. Wait a few minutes and try again.',
+};
+
+let pendingCredential: OAuthCredential | null = null;
+
+function cacheUser(user: User | null) {
+  if (!user) {
+    localStorage.removeItem(AUTH_CACHE_KEY);
+    return;
+  }
+  const cached: CachedUser = {
+    uid: user.uid,
+    email: user.email,
+    displayName: user.displayName,
+    isAnonymous: user.isAnonymous,
+  };
+  localStorage.setItem(AUTH_CACHE_KEY, JSON.stringify(cached));
+}
+
+async function getProfile(uid: string): Promise<UserProfile | null> {
+  const snap = await getDoc(doc(db, 'users', uid));
+  return snap.exists() ? (snap.data() as UserProfile) : null;
+}
+
+async function createProfile(user: User) {
+  await setDoc(doc(db, 'users', user.uid), {
+    uid: user.uid,
+    email: user.email ?? '',
+    displayName: user.displayName ?? '',
+    createdAt: serverTimestamp(),
+    lastLoginAt: serverTimestamp(),
+    subscriptionTier: 'free',
+    stripeCustomerId: null,
+    stripeSubscriptionId: null,
+    subscriptionCredits: 200,
+    prepaidCredits: 0,
+    creditEpoch: 0,
+    currentPeriodStart: serverTimestamp(),
+    currentPeriodEnd: Timestamp.fromMillis(Date.now() + 30 * 24 * 60 * 60 * 1000),
+  });
+}
+
+async function touchProfile(user: User) {
+  const google = user.providerData.find((p) => p.providerId === 'google.com');
+  await setDoc(
+    doc(db, 'users', user.uid),
+    {
+      email: user.email || google?.email || '',
+      displayName: user.displayName || google?.displayName || '',
+      lastLoginAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+}
+
+function toSignInError(error: unknown): SignInError {
+  if (error instanceof SignInError) return error;
+  const code = (error as { code?: string } | null)?.code ?? '';
+  if (CANCEL_CODES.has(code)) return new SignInError('cancelled', '');
+  return new SignInError('failed', ERROR_MESSAGES[code] ?? 'Sign-in failed. Try again.');
+}
+
+export const AuthService = {
+  async signInWithGoogle(useExistingAccount = false): Promise<void> {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const current = auth.currentUser;
 
     try {
-      const credential = await signInAnonymously(auth);
-      const user = credential.user;
-
-      // Create profile with 200 cents ($2.00) of free credits
-      const existingProfile = await this.getUserProfile(user.uid);
-      if (!existingProfile) {
-        await this.createUserProfile(user);
+      let user: User;
+      let linked = false;
+      if (useExistingAccount && pendingCredential) {
+        user = (await signInWithCredential(auth, pendingCredential)).user;
+        pendingCredential = null;
+      } else if (current?.isAnonymous) {
+        try {
+          user = (await linkWithPopup(current, provider)).user;
+          linked = true;
+        } catch (error) {
+          if ((error as { code?: string }).code !== 'auth/credential-already-in-use') throw error;
+          pendingCredential = GoogleAuthProvider.credentialFromError(error as never);
+          throw new SignInError('conflict', 'This Google account already has a RiverChat account.');
+        }
+      } else {
+        user = (await signInWithPopup(auth, provider)).user;
       }
 
-      CacheService.cacheAuthState(user);
+      const existing = await getProfile(user.uid);
+      if (existing) await touchProfile(user);
+      else await createProfile(user);
+      cacheUser(user);
 
-      analytics.identify(user.uid);
-      analytics.capture('anonymous_user_created');
-
-      return user;
+      analytics.identify(user.uid, existing ?? undefined);
+      analytics.capture('user_signed_in', {
+        method: 'google',
+        is_new_user: !existing,
+        was_anonymous: linked || useExistingAccount,
+      });
     } catch (error) {
-      console.error('Anonymous sign-in error:', error);
+      throw toSignInError(error);
+    }
+  },
+
+  async ensureAnonymousSession(): Promise<void> {
+    await auth.authStateReady();
+    if (auth.currentUser) return;
+    const { user } = await signInAnonymously(auth);
+    if (!(await getProfile(user.uid))) await createProfile(user);
+    cacheUser(user);
+    analytics.identify(user.uid);
+    analytics.capture('anonymous_user_created');
+  },
+
+  async logout(): Promise<void> {
+    analytics.capture('user_signed_out');
+    analytics.reset();
+    cacheUser(null);
+    await signOut(auth);
+  },
+
+  onAuthStateChanged(callback: (user: User | null) => void): () => void {
+    return onAuthStateChanged(auth, (user) => {
+      cacheUser(user);
+      callback(user);
+      if (user) {
+        void getProfile(user.uid)
+          .then((profile) => analytics.identify(user.uid, profile ?? undefined))
+          .catch(() => undefined);
+      }
+    });
+  },
+
+  cachedUser(): CachedUser | null {
+    try {
+      const raw = localStorage.getItem(AUTH_CACHE_KEY);
+      return raw ? (JSON.parse(raw) as CachedUser) : null;
+    } catch {
       return null;
     }
-  }
+  },
 
-  static isAnonymous(): boolean {
-    return auth.currentUser?.isAnonymous ?? false;
-  }
-
-  static async logout(): Promise<void> {
-    try {
-      analytics.capture('user_signed_out');
-      analytics.reset();
-      CacheService.clearAll();
-      await signOut(auth);
-    } catch (error) {
-      console.error('Logout error:', error);
-      throw new Error('Failed to sign out. Please try again.', { cause: error });
-    }
-  }
-
-  static getCurrentUser(): User | null {
-    return auth.currentUser;
-  }
-
-  static async getCurrentUserAsync(): Promise<User | null> {
+  async currentUser(): Promise<User | null> {
     await auth.authStateReady();
     return auth.currentUser;
-  }
-
-  static onAuthStateChanged(callback: (user: User | null) => void): () => void {
-    return onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        CacheService.cacheAuthState(user);
-        const profile = await this.getUserProfile(user.uid);
-        if (profile) {
-          analytics.identify(user.uid, profile);
-        }
-      } else {
-        CacheService.clearAuthState();
-      }
-      callback(user);
-    });
-  }
-
-  static getCachedAuthState() {
-    return CacheService.getCachedAuthState();
-  }
-
-  static async getUserProfile(uid: string, useCache: boolean = true): Promise<UserProfile | null> {
-    try {
-      if (useCache) {
-        const cached = CacheService.getCachedUserProfile();
-        if (cached && cached.uid === uid) {
-          return cached;
-        }
-      }
-
-      const docRef = doc(db, 'users', uid);
-      const docSnap = await getDoc(docRef);
-
-      if (docSnap.exists()) {
-        const profile = docSnap.data() as UserProfile;
-        CacheService.cacheUserProfile(profile);
-        return profile;
-      }
-      return null;
-    } catch (error) {
-      console.error('[AuthService] Error fetching user profile:', error);
-      if (useCache) {
-        const cached = CacheService.getCachedUserProfile();
-        if (cached && cached.uid === uid) {
-          return cached;
-        }
-      }
-      return null;
-    }
-  }
-
-  private static async createUserProfile(user: User): Promise<void> {
-    const periodEnd = new Date();
-    periodEnd.setDate(periodEnd.getDate() + 30);
-
-    const userProfile: UserProfile = {
-      uid: user.uid,
-      email: user.email || '',
-      displayName: user.displayName || '',
-      createdAt: serverTimestamp(),
-      lastLoginAt: serverTimestamp(),
-      subscriptionTier: 'free',
-      stripeCustomerId: null,
-      stripeSubscriptionId: null,
-      subscriptionCredits: 200, // 200 cents = $2.00 free-tier credits (credits are stored in cents)
-      prepaidCredits: 0,
-      creditEpoch: 0,
-      currentPeriodStart: serverTimestamp(),
-      currentPeriodEnd: Timestamp.fromDate(periodEnd),
-    };
-
-    try {
-      await setDoc(doc(db, 'users', user.uid), userProfile);
-    } catch (error) {
-      console.error('Error creating user profile:', error);
-      throw error;
-    }
-  }
-
-  private static async updateProfileWithGoogleInfo(user: User): Promise<void> {
-    try {
-      // After linkWithPopup the top-level user.displayName (and sometimes
-      // email) may not be populated yet — fall back to the linked Google
-      // provider data so the merged profile gets the Google account info.
-      const googleInfo = user.providerData.find((p) => p.providerId === 'google.com');
-      const userRef = doc(db, 'users', user.uid);
-      await setDoc(
-        userRef,
-        {
-          email: user.email || googleInfo?.email || '',
-          displayName: user.displayName || googleInfo?.displayName || '',
-          lastLoginAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-      // Invalidate the cached profile so the merged info is read back fresh
-      CacheService.clearUserProfile();
-    } catch (error) {
-      console.error('Error updating profile with Google info:', error);
-    }
-  }
-
-  private static async updateLastLogin(uid: string): Promise<void> {
-    try {
-      const userRef = doc(db, 'users', uid);
-      await setDoc(userRef, { lastLoginAt: serverTimestamp() }, { merge: true });
-    } catch (error) {
-      console.error('Error updating last login:', error);
-    }
-  }
-
-  private static getAuthErrorMessage(errorCode: string): string {
-    switch (errorCode) {
-      case 'auth/invalid-email':
-        return 'The email address is invalid. Please check it and try again.';
-      case 'auth/operation-not-allowed':
-        return 'This sign-in method is not enabled. Please contact support.';
-      case 'auth/user-not-found':
-        return 'No account found with these credentials. Please sign up first.';
-      case 'auth/invalid-credential':
-        return 'The sign-in credential is invalid or has expired. Please try again.';
-      case 'auth/email-already-in-use':
-        return 'An account with this email already exists. Please sign in instead.';
-      case 'auth/web-storage-unsupported':
-        return 'Your browser has storage disabled. Please enable cookies/site data and try again.';
-      case 'auth/user-disabled':
-        return 'This account has been disabled. Please contact support for assistance.';
-      case 'auth/too-many-requests':
-        return 'Too many failed attempts. Please try again in a few minutes.';
-      case 'auth/network-request-failed':
-        return 'Network error. Please check your internet connection and try again.';
-      case 'auth/timeout':
-        return 'Request timed out. Please check your connection and try again.';
-      case 'auth/popup-closed-by-user':
-        return 'Sign-in cancelled. You closed the popup window.';
-      case 'auth/popup-blocked':
-        return 'Pop-up was blocked by your browser. Please enable pop-ups for this site and try again.';
-      case 'auth/cancelled-popup-request':
-        return 'Sign-in cancelled. Please try again.';
-      case 'auth/unauthorized-domain':
-        return 'This domain is not authorized for OAuth operations. Please contact support.';
-      case 'auth/account-exists-with-different-credential':
-        return 'An account already exists with this email. Please sign in with Google.';
-      case 'auth/credential-already-in-use':
-        return 'This credential is already associated with a different account.';
-      case 'auth/requires-recent-login':
-        return 'This operation requires recent authentication. Please sign out and sign in again.';
-      case 'auth/user-token-expired':
-        return 'Your session has expired. Please sign in again.';
-      case 'auth/invalid-user-token':
-        return 'Your authentication token is invalid. Please sign in again.';
-      case 'auth/internal-error':
-        return 'An internal error occurred. Please try again later.';
-      case 'auth/invalid-api-key':
-        return 'Invalid API key. Please contact support.';
-      case 'auth/app-deleted':
-        return 'This app instance has been deleted. Please refresh the page.';
-      default:
-        return 'An unexpected error occurred. Please try again or contact support if the problem persists.';
-    }
-  }
-}
+  },
+};

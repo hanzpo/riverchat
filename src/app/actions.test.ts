@@ -7,37 +7,52 @@ const storage = vi.hoisted(() => ({
   getRivers: vi.fn(async () => []),
   getRiver: vi.fn(async () => null),
   deleteRiver: vi.fn(async () => {}),
-  getSettings: vi.fn(),
+  getSettings: vi.fn(async () => ({ lastUsedModelId: null, selectedModelIds: [] })),
 }));
 
 vi.mock('../services/firestore-storage', () => ({
   FirestoreStorageService: storage,
-  defaultSettings: () => ({ lastUsedModelId: null, selectedModelIds: ['test/model'] }),
+  defaultSettings: () => ({ lastUsedModelId: null, selectedModelIds: [] }),
 }));
 vi.mock('../services/llm-api', () => ({
   LLMAPIService: {
-    streamResponse: vi.fn(async (_m, _p, _n, _w, onToken, onComplete) => {
+    streamResponse: vi.fn(async (_m, _p, _w, onToken, onComplete) => {
       onToken('ok');
       onComplete();
     }),
   },
 }));
-vi.mock('../services/auth', () => ({ AuthService: {} }));
-vi.mock('../config/firebase', () => ({ auth: {} }));
-vi.mock('../lib/analytics', () => ({
-  analytics: { capture: vi.fn(), getFeatureFlag: vi.fn() },
-  captureException: vi.fn(),
+vi.mock('../services/auth', () => ({
+  AuthService: {
+    cachedUser: () => null,
+    ensureAnonymousSession: vi.fn(async () => {}),
+    onAuthStateChanged: vi.fn(),
+    currentUser: vi.fn(async () => null),
+  },
+  SignInError: class extends Error {},
 }));
+vi.mock('../config/firebase', () => ({ auth: {} }));
+vi.mock('../lib/analytics', () => ({ analytics: { capture: vi.fn() } }));
 vi.mock('../stores/subscription', () => ({
   useSubscriptionStore: {
     getState: () => ({
       tier: 'free',
-      availableModels: [{ id: 'test/model', name: 'Test', category: 'budget' }],
       applyUsageUpdate: vi.fn(),
       refreshBalance: vi.fn(async () => {}),
     }),
   },
 }));
+
+const store = new Map<string, string>();
+vi.stubGlobal('localStorage', {
+  getItem: (k: string) => store.get(k) ?? null,
+  setItem: (k: string, v: string) => void store.set(k, v),
+  removeItem: (k: string) => void store.delete(k),
+  key: (i: number) => [...store.keys()][i] ?? null,
+  get length() {
+    return store.size;
+  },
+});
 
 const { useRiverStore } = await import('../stores/river');
 const { useUIStore, setUI } = await import('../stores/ui');
@@ -60,23 +75,36 @@ function river(nodes: MessageNode[]): River {
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
-  useRiverStore.setState({ currentRiver: null, selectedNodeId: null, isInitializing: true });
-  setUI({ showCreateRiver: false, isNewRootMode: false });
+  await actions.boot();
+  useRiverStore.setState({ currentRiver: null, focus: { kind: 'none' }, status: 'ready' });
+  setUI({ dialog: null });
 });
 
-describe('batch delete', () => {
+describe('boot', () => {
+  it('marks the visit and finishes booting', () => {
+    expect(localStorage.getItem('riverchat:visited')).toBe('1');
+    expect(useUIStore.getState().booted).toBe(true);
+  });
+});
+
+describe('deleting branches', () => {
   it('skips nodes whose ancestor is also selected', () => {
     useRiverStore.setState({
       currentRiver: river([node('a', null), node('b', 'a'), node('c', 'b'), node('d', null)]),
     });
     const spy = vi.spyOn(useRiverStore.getState(), 'deleteNode');
-    actions.requestDeleteBranchesBatch(['c', 'a', 'b']);
-    actions.confirmDeleteBranchesBatch();
+    actions.requestDelete(['c', 'a', 'b']);
+    expect(useUIStore.getState().dialog).toEqual({ kind: 'delete', nodeIds: ['c', 'a', 'b'] });
+    actions.deleteBranches(['c', 'a', 'b']);
     expect(spy.mock.calls.map((c) => c[0])).toEqual(['a']);
     expect(Object.keys(useRiverStore.getState().currentRiver!.nodes)).toEqual(['d']);
-    expect(useUIStore.getState().deleteBatchConfirmation.isOpen).toBe(false);
+  });
+
+  it('does not open a dialog for an empty selection', () => {
+    actions.requestDelete([]);
+    expect(useUIStore.getState().dialog).toBeNull();
   });
 });
 
@@ -89,11 +117,10 @@ describe('edit and resend', () => {
           branchMetadata: { sourceNodeId: 'root', highlightedText: 't', elaborationPrompt: 'q' },
         }),
       ]),
-      isInitializing: false,
     });
-    actions.requestEditResubmit('q');
-    setUI((s) => ({ editConfirmation: { ...s.editConfirmation, content: 'q edited' } }));
-    actions.confirmEditResubmit();
+    actions.requestEdit('q');
+    expect(useUIStore.getState().dialog).toEqual({ kind: 'edit', nodeId: 'q' });
+    actions.editAndResend('q', 'q edited');
     await vi.waitFor(() =>
       expect(Object.values(useRiverStore.getState().currentRiver!.nodes)).toHaveLength(4)
     );
@@ -108,22 +135,31 @@ describe('edit and resend', () => {
 
   it('does nothing when the text is unchanged', () => {
     useRiverStore.setState({ currentRiver: river([node('q', null)]) });
-    actions.requestEditResubmit('q');
-    actions.confirmEditResubmit();
+    actions.editAndResend('q', 'q');
     expect(Object.keys(useRiverStore.getState().currentRiver!.nodes)).toEqual(['q']);
-    expect(useUIStore.getState().editConfirmation.isOpen).toBe(false);
   });
 });
 
 describe('sending without a river', () => {
-  it('asks for a river, then sends the queued message', async () => {
-    await actions.sendMessage('Hello', [model], false);
-    expect(useUIStore.getState().showCreateRiver).toBe(true);
-
-    useRiverStore.setState({ isInitializing: false });
-    await actions.riverOps.createFromModal('New');
-    const nodes = Object.values(useRiverStore.getState().currentRiver!.nodes);
-    expect(nodes.find((n) => n.type === 'user')!.content).toBe('Hello');
+  it('creates a river named after the message and sends it', async () => {
+    await actions.sendMessage('Hello there\nsecond line', [model], false);
+    const current = useRiverStore.getState().currentRiver!;
+    expect(current.name).toBe('Hello there');
+    const nodes = Object.values(current.nodes);
+    expect(nodes.find((n) => n.type === 'user')!.content).toBe('Hello there\nsecond line');
     expect(nodes.some((n) => n.type === 'ai')).toBe(true);
+  });
+});
+
+describe('closing layers', () => {
+  it('closes the dialog first, then the full thread, then the thread', () => {
+    useRiverStore.setState({ focus: { kind: 'new-thread' } });
+    setUI({ dialog: { kind: 'shortcuts' }, threadLayout: 'full' });
+    actions.closeTopLayer();
+    expect(useUIStore.getState().dialog).toBeNull();
+    actions.closeTopLayer();
+    expect(useUIStore.getState().threadLayout).toBe('panel');
+    actions.closeTopLayer();
+    expect(useRiverStore.getState().focus).toEqual({ kind: 'none' });
   });
 });

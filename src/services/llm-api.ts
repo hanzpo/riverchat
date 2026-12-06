@@ -3,7 +3,7 @@ import { auth } from '../config/firebase';
 import { captureException } from '../lib/analytics';
 
 interface ChatMessage {
-  role: 'system' | 'user' | 'assistant';
+  role: 'user' | 'assistant';
   content: string;
 }
 
@@ -14,49 +14,25 @@ const RETRY_BASE_DELAY_MS = 500;
 const IDLE_TIMEOUT_MS = 90_000;
 
 export class LLMAPIService {
-  private static buildContext(
-    targetNode: MessageNode,
-    allNodes: Record<string, MessageNode>
-  ): ChatMessage[] {
-    const messages: ChatMessage[] = [];
-    const path: MessageNode[] = [];
-
-    // Traverse upwards from target to root
-    let currentNode: MessageNode | null | undefined = targetNode;
-    while (currentNode) {
-      path.unshift(currentNode);
-      currentNode = currentNode.parentId ? allNodes[currentNode.parentId] : null;
-    }
-
-    // Convert to ChatMessage format
-    for (const node of path) {
-      let content = node.content;
-
-      // If this node has branch metadata, add the highlighted text as context
-      if (node.branchMetadata) {
-        content = `[Selected text from previous message]\n"${node.branchMetadata.highlightedText}"\n\n${node.content}`;
-      }
-
-      messages.push({
-        role: node.type === 'user' ? 'user' : 'assistant',
-        content: content,
-      });
-    }
-
-    return messages;
+  private static toMessages(path: MessageNode[]): ChatMessage[] {
+    return path.map((node) => ({
+      role: node.type === 'user' ? 'user' : 'assistant',
+      content: node.branchMetadata
+        ? `[Selected text from previous message]\n"${node.branchMetadata.highlightedText}"\n\n${node.content}`
+        : node.content,
+    }));
   }
 
   static async streamResponse(
     model: LLMModel,
-    parentNode: MessageNode,
-    allNodes: Record<string, MessageNode>,
+    path: MessageNode[],
     webSearchEnabled: boolean,
     onToken: (token: string) => void,
     onComplete: (usage: UsageMetadata | undefined, truncated: boolean) => void,
     onError: (error: string) => void,
     signal?: AbortSignal
   ): Promise<void> {
-    const context = this.buildContext(parentNode, allNodes);
+    const context = this.toMessages(path);
 
     try {
       await this.streamViaProxy(
@@ -69,7 +45,6 @@ export class LLMAPIService {
         signal
       );
     } catch (error) {
-      // Silently ignore aborted requests — the caller cancelled intentionally
       if (error instanceof DOMException && error.name === 'AbortError') return;
       onError(error instanceof Error ? error.message : 'Unknown error');
     }
@@ -79,11 +54,6 @@ export class LLMAPIService {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  /**
-   * Fetch with retry + exponential backoff for transient failures (network
-   * errors and 5xx responses). This only covers the initial request — once
-   * streaming has begun there are no retries. Aborts are never retried.
-   */
   private static async fetchWithRetry(
     url: string,
     init: RequestInit,
@@ -103,7 +73,6 @@ export class LLMAPIService {
         }
         return response;
       } catch (error) {
-        // Never retry aborts (user cancel or timeout)
         if (error instanceof DOMException && error.name === 'AbortError') throw error;
         lastError = error;
         if (attempt < MAX_FETCH_ATTEMPTS) {
@@ -119,12 +88,6 @@ export class LLMAPIService {
     throw lastError;
   }
 
-  /**
-   * Normalize an error payload from the stream into a display string. Our
-   * proxy sends `{error: string}`, but OpenRouter errors forwarded mid-stream
-   * arrive as `{error: {message, code, metadata?: {raw?}}}` — without this,
-   * those would render as "[object Object]".
-   */
   private static describeErrorPayload(raw: unknown): string | undefined {
     if (typeof raw === 'string' && raw.trim().length > 0) {
       return raw;
@@ -141,7 +104,6 @@ export class LLMAPIService {
     return undefined;
   }
 
-  /** Validate the proxy's usage payload and return a well-typed object (or undefined). */
   private static parseUsagePayload(parsed: any): UsageMetadata | undefined {
     if (
       typeof parsed.cost !== 'number' ||
@@ -174,6 +136,16 @@ export class LLMAPIService {
       completionTokens: parsed.completionTokens,
       balanceAfter,
     };
+  }
+
+  private static async readErrorBody(response: Response): Promise<string> {
+    const fallback = `The chat service returned an error (HTTP ${response.status}). Try again.`;
+    const text = await response.text().catch(() => '');
+    try {
+      return this.describeErrorPayload(JSON.parse(text).error) ?? fallback;
+    } catch {
+      return text && text.length < 200 ? text : fallback;
+    }
   }
 
   private static async streamViaProxy(
@@ -235,25 +207,10 @@ export class LLMAPIService {
       );
 
       if (!response.ok) {
-        let errorMessage = `The chat service returned an error (HTTP ${response.status}). Please try again.`;
-        try {
-          const text = await response.text();
-          try {
-            const error = JSON.parse(text);
-            errorMessage = this.describeErrorPayload(error.error) || errorMessage;
-          } catch {
-            // Response body is not JSON (e.g. HTML error page)
-            if (text && text.length < 200) {
-              errorMessage = text;
-            }
-          }
-        } catch {
-          // Ignore - use default error message
-        }
-
-        if (response.status === 429) {
-          errorMessage = 'Too many requests right now. Please wait a moment and try again.';
-        }
+        const errorMessage =
+          response.status === 429
+            ? 'Too many requests right now. Wait a moment and try again.'
+            : await this.readErrorBody(response);
 
         captureException(new Error(errorMessage), {
           context: 'proxy_api',
@@ -296,13 +253,11 @@ export class LLMAPIService {
             try {
               const parsed = JSON.parse(data);
 
-              // Check for usage metadata (sent by our proxy after stream)
               if (parsed.type === 'usage') {
                 usageData = this.parseUsagePayload(parsed);
                 continue;
               }
 
-              // Check for error (string from our proxy, object from OpenRouter)
               if (parsed.error) {
                 onError(
                   LLMAPIService.describeErrorPayload(parsed.error) ||
@@ -311,7 +266,6 @@ export class LLMAPIService {
                 return;
               }
 
-              // Standard OpenRouter SSE token
               const choice = parsed.choices?.[0];
               const token = choice?.delta?.content;
               if (token) {
@@ -319,7 +273,7 @@ export class LLMAPIService {
               }
               if (choice?.finish_reason === 'length') truncated = true;
             } catch {
-              // Ignore parse errors for partial JSON
+              continue;
             }
           }
         }
@@ -328,7 +282,6 @@ export class LLMAPIService {
       onComplete(usageData, truncated);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
-        // Distinguish our timeout from an intentional caller cancellation
         if (timedOut) {
           captureException(new Error('Request timed out'), {
             context: 'proxy_streaming',
@@ -338,12 +291,9 @@ export class LLMAPIService {
           });
           onError('The model stopped responding. Please try again.');
         }
-        // Silently ignore aborted requests — the caller cancelled intentionally
         return;
       }
 
-      // fetch() rejects with TypeError on network failures ("Failed to fetch"),
-      // which is meaningless to users — translate it.
       let errorMessage = 'Streaming error';
       if (error instanceof TypeError) {
         errorMessage =

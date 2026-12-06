@@ -1,80 +1,148 @@
-import type { LLMModel } from '../types';
-import { resolveModelIds, DEFAULT_MODEL_ID } from '../types';
-import { useRiverStore, selectCurrentPath } from '../stores/river';
-import { useSubscriptionStore } from '../stores/subscription';
-import { useUIStore, setUI, showToast, tourSettings, TOUR_TIPS } from '../stores/ui';
+import type { User } from 'firebase/auth';
+import type { LLMModel, MessageNode } from '../types';
+import { DEFAULT_MODEL, findModel, resolveModelIds } from '../config/models';
+import { useRiverStore, selectCurrentPath, focusedNodeId } from '../stores/river';
+import { useSubscriptionStore, type PaidTier } from '../stores/subscription';
+import {
+  useUIStore,
+  setUI,
+  showToast,
+  openDialog,
+  closeDialog,
+  tourSettings,
+  TOUR_TIPS,
+  type ChatPanelUser,
+} from '../stores/ui';
 import { analytics } from '../lib/analytics';
 import { copyToClipboard } from '../lib/clipboard';
 import { AuthService } from '../services/auth';
-import { auth } from '../config/firebase';
 
 const river = () => useRiverStore.getState();
 const ui = () => useUIStore.getState();
-const models = () => useSubscriptionStore.getState().availableModels;
+
+const VISITED_KEY = 'riverchat:visited';
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
+  return error instanceof Error && error.message ? error.message : fallback;
 }
 
-interface PendingMessage {
-  content: string;
-  models: LLMModel[];
-  webSearchEnabled: boolean;
+function toPanelUser(user: User | null): ChatPanelUser | null {
+  if (!user) return null;
+  return {
+    uid: user.uid,
+    email: user.email,
+    displayName: user.displayName,
+    isAnonymous: user.isAnonymous,
+  };
 }
 
-let pendingMessage: PendingMessage | null = null;
-
-export function clearPendingMessage() {
-  pendingMessage = null;
+function isFirstVisit(): boolean {
+  if (localStorage.getItem(VISITED_KEY)) return false;
+  return !Object.keys(localStorage).some((key) => key.startsWith('riverchat'));
 }
 
-async function generateAll(
-  userNodeId: string,
-  list: LLMModel[],
-  webSearchEnabled: boolean,
-  fallback: string
-) {
+let bootRun: Promise<void> | null = null;
+let loadedUid: string | null = null;
+
+export function boot(): Promise<void> {
+  bootRun ??= (async () => {
+    if (isFirstVisit()) openDialog({ kind: 'onboarding' });
+    localStorage.setItem(VISITED_KEY, '1');
+
+    const cached = AuthService.cachedUser();
+    if (cached) setUI({ currentUser: cached });
+
+    try {
+      await AuthService.ensureAnonymousSession();
+    } catch (error) {
+      console.error('[App] Failed to start a session:', error);
+    }
+    const user = await AuthService.currentUser();
+    loadedUid = user?.uid ?? null;
+    setUI({ currentUser: toPanelUser(user) });
+    void useSubscriptionStore.getState().refreshBalance();
+    await river().initialize();
+    startTour();
+    setUI({ booted: true });
+    listenForAuthChanges();
+    handleCheckoutRedirect();
+  })();
+  return bootRun;
+}
+
+function listenForAuthChanges() {
+  AuthService.onAuthStateChanged((user) => {
+    setUI({ currentUser: toPanelUser(user) });
+    if (!user) {
+      void AuthService.ensureAnonymousSession();
+      return;
+    }
+    if (user.uid === loadedUid) return;
+    loadedUid = user.uid;
+    void useSubscriptionStore.getState().refreshBalance();
+    void river().initialize();
+  });
+}
+
+export function selectedModels(): LLMModel[] {
+  const list = resolveModelIds(river().settings.selectedModelIds);
+  return list.length > 0 ? list : [DEFAULT_MODEL];
+}
+
+function replyModel(node: MessageNode): LLMModel {
+  return findModel(node.model?.id) ?? selectedModels()[0]!;
+}
+
+function riverNameFrom(content: string): string {
+  const line = content.trim().split('\n')[0]!;
+  return line.length > 40 ? `${line.slice(0, 40).trimEnd()}…` : line;
+}
+
+async function generateAll(userNodeId: string, list: LLMModel[], webSearchEnabled: boolean) {
   const results = await Promise.allSettled(
     list.map((model) => river().generateAIResponse(userNodeId, model, webSearchEnabled))
   );
   const failure = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-  if (failure) showToast(errorMessage(failure.reason, fallback), 'error');
+  if (failure) showToast(errorMessage(failure.reason, 'Could not get a reply'), 'error');
 }
 
-async function withSending(fallback: string, task: () => Promise<void>) {
+async function withSending(task: () => Promise<void>) {
   setUI({ isSendingMessage: true });
   try {
     await task();
   } catch (error) {
-    showToast(errorMessage(error, fallback), 'error');
+    showToast(errorMessage(error, 'Could not send the message'), 'error');
   } finally {
     setUI({ isSendingMessage: false });
   }
 }
 
+function ensureRiver(content: string) {
+  if (river().currentRiver) return;
+  river()
+    .createRiver(riverNameFrom(content))
+    .catch((error) => showToast(errorMessage(error, 'Could not save the river'), 'error'));
+}
+
 export async function sendMessage(content: string, list: LLMModel[], webSearchEnabled: boolean) {
-  if (!river().currentRiver) {
-    pendingMessage = { content, models: list, webSearchEnabled };
-    setUI({ showCreateRiver: true });
-    return;
-  }
-
-  await withSending('Failed to send message', async () => {
-    const path = selectCurrentPath(river());
-    const parentId = ui().isNewRootMode ? null : (path[path.length - 1]?.id ?? null);
-    setUI({ isNewRootMode: false });
-
-    const userNode = river().createUserNode(content, parentId);
+  if (list.length === 0) return;
+  await withSending(async () => {
+    await boot();
+    const focus = river().focus;
+    ensureRiver(content);
+    const tail = focus.kind === 'node' ? selectCurrentPath(river()).at(-1) : undefined;
+    const userNode = river().createUserNode(content, tail?.id ?? null);
     river().selectNode(userNode.id);
 
     analytics.capture('message_sent', {
       model_count: list.length,
-      is_root: parentId === null,
+      is_root: !tail,
       web_search: webSearchEnabled,
     });
     recordMessageMilestones();
 
-    await generateAll(userNode.id, list, webSearchEnabled, 'Failed to send message');
+    await generateAll(userNode.id, list, webSearchEnabled);
     setUI({ hasReceivedFirstAIResponse: true });
   });
 }
@@ -82,9 +150,7 @@ export async function sendMessage(content: string, list: LLMModel[], webSearchEn
 export async function resend(userNodeId: string, list: LLMModel[], webSearchEnabled: boolean) {
   const node = river().currentRiver?.nodes[userNodeId];
   if (!node || node.type !== 'user') return;
-  await withSending('Failed to resend message', () =>
-    generateAll(userNodeId, list, webSearchEnabled, 'Failed to resend message')
-  );
+  await withSending(() => generateAll(userNodeId, list, webSearchEnabled));
 }
 
 export async function branchFromSelection(
@@ -94,47 +160,40 @@ export async function branchFromSelection(
   list: LLMModel[],
   webSearchEnabled: boolean
 ) {
-  if (!river().currentRiver) return;
-  await withSending('Failed to create branch', async () => {
+  await withSending(async () => {
     const branchNode = river().createBranchNode(nodeId, highlightedText, prompt);
-    await generateAll(branchNode.id, list, webSearchEnabled, 'Failed to create branch');
+    await generateAll(branchNode.id, list, webSearchEnabled);
   });
 }
 
 export async function regenerate(aiNodeId: string) {
   const aiNode = river().currentRiver?.nodes[aiNodeId];
-  if (!aiNode?.parentId) return;
-
-  const modelId = aiNode.model?.id || river().settings.lastUsedModelId || DEFAULT_MODEL_ID;
-  const model = resolveModelIds([modelId], models())[0] ?? aiNode.model ?? models()[0];
-  if (!model) {
-    showToast('No models available', 'error');
-    return;
-  }
-
-  try {
-    await river().generateAIResponse(aiNode.parentId, model, false);
-  } catch (error) {
-    showToast(errorMessage(error, 'Failed to regenerate response'), 'error');
-  }
+  if (aiNode?.type !== 'ai' || !aiNode.parentId) return;
+  await withSending(() => generateAll(aiNode.parentId!, [replyModel(aiNode)], false));
 }
 
-export function selectedModelsOrDefault(): LLMModel[] {
-  const settings = river().settings;
-  const ids = settings.selectedModelIds?.length
-    ? settings.selectedModelIds
-    : [settings.lastUsedModelId || DEFAULT_MODEL_ID];
-  const list = resolveModelIds(ids, models());
-  if (list.length === 0 && models()[0]) list.push(models()[0]!);
-  return list;
+export function continueReply(aiNode: MessageNode) {
+  void sendMessage('Continue', [replyModel(aiNode)], false);
+}
+
+export function setChatModels(modelIds: string[]) {
+  if (modelIds.length > 0) river().updateSettings({ selectedModelIds: modelIds });
+}
+
+export function upgrade(tier: PaidTier, source: string) {
+  analytics.capture('upgrade_prompt_clicked', { source, target_tier: tier });
+  useSubscriptionStore
+    .getState()
+    .upgradeToTier(tier)
+    .catch((error) => showToast(errorMessage(error, 'Could not start checkout'), 'error'));
 }
 
 async function withRiverOperation(fallback: string, task: () => Promise<void>) {
   setUI({ isRiverOperationLoading: true });
   try {
     await task();
-  } catch {
-    showToast(fallback, 'error');
+  } catch (error) {
+    showToast(errorMessage(error, fallback), 'error');
   } finally {
     setUI({ isRiverOperationLoading: false });
   }
@@ -142,99 +201,64 @@ async function withRiverOperation(fallback: string, task: () => Promise<void>) {
 
 export const riverOps = {
   create: (name: string) =>
-    withRiverOperation('Failed to create river', async () => {
-      const created = await river().createRiver(name);
-      analytics.capture('river_created', { source: 'dashboard' });
-      showToast(`Created "${created.name}"`, 'success');
+    withRiverOperation('Could not create the river', async () => {
+      const created = river().createRiver(name);
+      closeDialog();
+      startNewThread();
+      await created;
     }),
 
-  createFromModal: (name: string) => {
-    const saved = pendingMessage;
-    pendingMessage = null;
-    return withRiverOperation('Failed to create river', async () => {
-      const created = await river().createRiver(name);
-      showToast(`Created "${created.name}"`, 'success');
-      if (saved && river().currentRiver) {
-        await sendMessage(saved.content, saved.models, saved.webSearchEnabled);
-      }
-    });
-  },
-
   open: (riverId: string) =>
-    withRiverOperation('Failed to load river', async () => {
-      if (await river().loadRiver(riverId)) showToast('River loaded', 'success');
+    withRiverOperation('Could not open the river', async () => {
+      closeDialog();
+      if (river().currentRiver?.id !== riverId) await river().loadRiver(riverId);
     }),
 
   rename: (riverId: string, newName: string) =>
-    withRiverOperation('Failed to rename river', async () => {
-      await river().renameRiver(riverId, newName);
-      showToast('River renamed', 'success');
-    }),
+    withRiverOperation('Could not rename the river', () => river().renameRiver(riverId, newName)),
 
   remove: (riverId: string) =>
-    withRiverOperation('Failed to delete river', async () => {
-      const target = river().allRivers.find((r) => r.id === riverId);
+    withRiverOperation('Could not delete the river', async () => {
+      const wasCurrent = river().currentRiver?.id === riverId;
       await river().deleteRiver(riverId);
-      showToast(`Deleted "${target?.name}"`, 'success');
+      const next = river().allRivers[0];
+      if (wasCurrent && next) await river().loadRiver(next.id);
     }),
 };
 
-export function requestDeleteBranch(nodeId: string) {
-  setUI({ deleteConfirmation: { isOpen: true, nodeId } });
+export function requestDelete(nodeIds: string[]) {
+  if (nodeIds.length > 0) openDialog({ kind: 'delete', nodeIds });
 }
 
-export function requestDeleteBranchesBatch(nodeIds: string[]) {
-  setUI({ deleteBatchConfirmation: { isOpen: true, nodeIds } });
+export function requestEdit(nodeId: string) {
+  if (river().currentRiver?.nodes[nodeId]?.type === 'user') openDialog({ kind: 'edit', nodeId });
 }
 
-export function requestEditResubmit(nodeId: string) {
-  const node = river().currentRiver?.nodes[nodeId];
-  if (!node) return;
-  setUI({ editConfirmation: { isOpen: true, nodeId, content: node.content } });
+export function viewMessage(nodeId: string) {
+  if (river().currentRiver?.nodes[nodeId]) openDialog({ kind: 'message', nodeId });
 }
 
-export function confirmDeleteBranch() {
-  const { nodeId } = ui().deleteConfirmation;
-  setUI({ deleteConfirmation: { isOpen: false, nodeId: '' } });
-  if (!nodeId) return;
-  river().deleteNode(nodeId);
-  showToast('Branch deleted', 'success');
-}
-
-export function confirmDeleteBranchesBatch() {
-  const { nodeIds } = ui().deleteBatchConfirmation;
+export function deleteBranches(nodeIds: string[]) {
   const current = river().currentRiver;
-  setUI({ deleteBatchConfirmation: { isOpen: false, nodeIds: [] }, hasMultipleNodesSelected: false });
-  if (nodeIds.length === 0 || !current) return;
-
+  if (!current) return;
   const selected = new Set(nodeIds);
-  const roots = nodeIds.filter((id) => {
+  const hasSelectedAncestor = (id: string) => {
     let parentId = current.nodes[id]?.parentId ?? null;
-    if (!current.nodes[id]) return false;
     while (parentId) {
-      if (selected.has(parentId)) return false;
+      if (selected.has(parentId)) return true;
       parentId = current.nodes[parentId]?.parentId ?? null;
     }
-    return true;
-  });
-  for (const id of roots) river().deleteNode(id);
-  showToast(`Deleted ${nodeIds.length} messages`, 'success');
+    return false;
+  };
+  for (const id of nodeIds) {
+    if (current.nodes[id] && !hasSelectedAncestor(id)) river().deleteNode(id);
+  }
 }
 
-export function confirmEditResubmit() {
-  const { nodeId, content } = ui().editConfirmation;
+export function editAndResend(nodeId: string, content: string) {
   const newContent = content.trim();
   const original = river().currentRiver?.nodes[nodeId];
-  if (!original || !newContent) return;
-
-  setUI({ editConfirmation: { isOpen: false, nodeId: '', content: '' } });
-  if (newContent === original.content) return;
-
-  const list = selectedModelsOrDefault();
-  if (list.length === 0) {
-    showToast('No models available', 'error');
-    return;
-  }
+  if (!original || !newContent || newContent === original.content) return;
 
   const edited = river().createUserNode(newContent, original.parentId);
   if (original.branchMetadata) {
@@ -244,200 +268,102 @@ export function confirmEditResubmit() {
     });
   }
   river().selectNode(edited.id);
-  void generateAll(edited.id, list, false, 'Failed to send message');
+  void withSending(() => generateAll(edited.id, selectedModels(), false));
 }
 
-export function closeAllConfirmations() {
+function startTour() {
+  const settings = river().settings;
   setUI({
-    deleteConfirmation: { isOpen: false, nodeId: '' },
-    deleteBatchConfirmation: { isOpen: false, nodeIds: [] },
-    editConfirmation: { isOpen: false, nodeId: '', content: '' },
+    dismissedTips: settings.dismissedTips ?? [],
+    messageCount: settings.messageCount ?? 0,
+    sessionCount: (settings.sessionCount ?? 0) + 1,
+  });
+  river().updateSettings({
+    ...tourSettings(),
+    firstVisitTimestamp: settings.firstVisitTimestamp ?? Date.now(),
   });
 }
 
-const ONBOARDING_VARIANTS = ['control', 'inline-chat', 'auto-river'];
-
-function persistTourState() {
-  void river().updateSettings({ ...river().settings, ...tourSettings() });
-}
-
 export const onboarding = {
-  initFromSettings() {
-    const settings = river().settings;
-    setUI({
-      dismissedTips: settings.dismissedTips ?? [],
-      messageCount: settings.messageCount ?? 0,
-      sessionCount: (settings.sessionCount ?? 0) + 1,
-    });
-    if (!settings.firstVisitTimestamp) {
-      river().patchSettings({ firstVisitTimestamp: Date.now() });
-    }
-  },
-
-  resolveVariant() {
-    const variant = analytics.getFeatureFlag('onboarding-variant');
-    setUI({
-      onboardingVariant:
-        typeof variant === 'string' && ONBOARDING_VARIANTS.includes(variant)
-          ? variant
-          : 'inline-chat',
-    });
-  },
-
-  async startIfNewUser() {
-    const user = ui().currentUser;
-    if ((user && !user.isAnonymous) || river().allRivers.length !== 0) return;
-
-    try {
-      await river().createRiver('My First River');
-      setUI({ isNewRootMode: true });
-      analytics.capture('onboarding_river_auto_created');
-    } catch (error) {
-      console.error('[App] Failed to auto-create onboarding river:', error);
-    }
-
-    const current = river().currentRiver;
-    if (current && Object.keys(current.nodes).length > 0) return;
-
-    const variant = ui().onboardingVariant;
-    analytics.capture('onboarding_variant_shown', { variant });
-    if (variant === 'control') setUI({ showWelcome: true });
-    else if (variant === 'inline-chat') setUI({ showOnboarding: true });
-  },
-
-  async handleFirstMessage(content: string) {
-    setUI({ showOnboarding: false });
+  sendFirstMessage(content: string) {
+    closeDialog();
     analytics.capture('first_message_sent', { source: 'onboarding_modal' });
+    void sendMessage(content, selectedModels(), false);
+  },
 
-    if (!river().currentRiver) {
-      await river().createRiver(content.slice(0, 30) + (content.length > 30 ? '...' : ''));
-      setUI({ isNewRootMode: true });
-    }
-
-    const ids = river().settings.selectedModelIds.length
-      ? river().settings.selectedModelIds
-      : [DEFAULT_MODEL_ID];
-    const list = resolveModelIds(ids, models());
-    if (list.length > 0) await sendMessage(content, list, false);
+  skip() {
+    closeDialog();
+    startNewThread();
   },
 
   dismissTip(tipId: string) {
     if (!ui().dismissedTips.includes(tipId)) {
       setUI({ dismissedTips: [...ui().dismissedTips, tipId] });
     }
-    persistTourState();
+    river().updateSettings(tourSettings());
   },
 
   dismissAllTips() {
     setUI({ dismissedTips: TOUR_TIPS.map((t) => t.id) });
-    persistTourState();
+    river().updateSettings(tourSettings());
   },
 };
 
 function recordMessageMilestones() {
   setUI({ messageCount: ui().messageCount + 1 });
-  persistTourState();
+  river().updateSettings(tourSettings());
 
   if (!ui().currentUser?.isAnonymous) return;
   const count = ui().messageCount;
   const rivers = river().allRivers.length;
   const firstVisit = river().settings.firstVisitTimestamp;
 
-  if (count === 3) {
-    setUI({
-      authPromptMessage: 'Sign in to save your conversations across devices',
-      showAuthPrompt: true,
-    });
-    analytics.capture('upgrade_prompt_shown', { source: 'auth_banner', trigger: 'third_message' });
-  } else if (rivers >= 2 && count >= 5) {
-    setUI({
-      authPromptMessage: `You have ${rivers} conversations. Sign in to keep them safe.`,
-      showAuthPrompt: true,
-    });
-    analytics.capture('upgrade_prompt_shown', {
-      source: 'auth_banner',
-      trigger: 'multiple_rivers',
-    });
-  } else if (firstVisit && Date.now() - firstVisit > 7 * 24 * 60 * 60 * 1000) {
-    setUI({
-      authPromptMessage: "You've been using RiverChat for a week. Sign in to sync your data.",
-      showAuthPrompt: true,
-    });
-    analytics.capture('upgrade_prompt_shown', { source: 'auth_banner', trigger: 'seven_days' });
+  const prompt =
+    count === 3
+      ? { trigger: 'third_message', message: 'Sign in to keep your conversations on every device' }
+      : rivers >= 2 && count === 5
+        ? { trigger: 'multiple_rivers', message: `Sign in to keep your ${rivers} rivers safe` }
+        : firstVisit && Date.now() - firstVisit > WEEK_MS && !ui().authPrompt
+          ? { trigger: 'seven_days', message: 'Sign in to sync your rivers' }
+          : null;
+  if (!prompt) return;
+  setUI({ authPrompt: prompt.message });
+  analytics.capture('upgrade_prompt_shown', { source: 'auth_banner', trigger: prompt.trigger });
+}
+
+export async function signInWithGoogle(useExistingAccount = false) {
+  await AuthService.signInWithGoogle(useExistingAccount);
+  setUI({ currentUser: toPanelUser((await AuthService.currentUser()) ?? null), authPrompt: null });
+  closeDialog();
+  showToast('Signed in', 'success');
+}
+
+export async function logout() {
+  setUI({ signingOut: true });
+  try {
+    await AuthService.logout();
+    river().clearState();
+    window.location.reload();
+  } catch (error) {
+    console.error('Logout error:', error);
+    showToast('Could not sign out', 'error');
+    setUI({ signingOut: false });
   }
 }
 
-export const authLifecycle = {
-  restoreCachedUser() {
-    const cached = AuthService.getCachedAuthState();
-    if (cached) {
-      setUI({
-        currentUser: { uid: cached.uid, email: cached.email, displayName: cached.displayName },
-      });
-    }
-  },
-
-  async ensureSession() {
-    await auth.authStateReady();
-    if (!auth.currentUser) await AuthService.signInAnonymouslyIfNeeded();
-  },
-
-  listenForAuthChanges(): () => void {
-    let isFirstAuthCheck = true;
-    return AuthService.onAuthStateChanged(async (user) => {
-      const previous = ui().currentUser;
-      const wasLoggedIn = !!previous;
-      const wasAnonymous = previous?.isAnonymous ?? false;
-      setUI({ currentUser: user });
-
-      if (user) {
-        if (!isFirstAuthCheck && (!wasLoggedIn || (wasAnonymous && !user.isAnonymous))) {
-          river().patchSettings({ selectedModelIds: [] });
-          await river().initialize(true);
-        }
-      } else if (wasLoggedIn) {
-        await river().initialize();
-      }
-      isFirstAuthCheck = false;
-    });
-  },
-
-  async logout() {
-    try {
-      setUI({ isAuthenticating: true });
-      await AuthService.logout();
-      river().clearState();
-      showToast('Signed out', 'success');
-      setTimeout(() => window.location.reload(), 500);
-    } catch (error) {
-      console.error('Logout error:', error);
-      showToast('Failed to sign out', 'error');
-    } finally {
-      setUI({ isAuthenticating: false });
-    }
-  },
-};
-
-export function handleCheckoutRedirect() {
+function handleCheckoutRedirect() {
   const params = new URLSearchParams(window.location.search);
-  const subscription = useSubscriptionStore.getState();
   const checkout = params.get('checkout');
   const topup = params.get('topup');
   if (!checkout && !topup) return;
 
   if (checkout === 'success') {
     analytics.capture('checkout_completed');
-    showToast('Subscription updated', 'success');
-    void subscription.refreshBalance();
-    void subscription.refreshModels();
+    showToast('Plan updated', 'success');
   } else if (checkout === 'cancel') {
     analytics.capture('checkout_cancelled');
-    showToast('Checkout cancelled', 'info');
   } else if (topup === 'success') {
     showToast('Credits added', 'success');
-    void subscription.refreshBalance();
-  } else if (topup === 'cancel') {
-    showToast('Top-up cancelled', 'info');
   }
   window.history.replaceState({}, '', window.location.pathname);
 }
@@ -447,41 +373,27 @@ export async function copyMessage(content: string) {
   else showToast('Could not copy', 'error');
 }
 
-export function createRootNode() {
-  river().selectNode(null);
-  setUI({ isNewRootMode: true });
+export function startNewThread() {
+  river().setFocus({ kind: 'new-thread' });
 }
 
-export function closeChatPanel() {
-  river().selectNode(null);
-  setUI({ isNewRootMode: false });
+export function closeThread() {
+  river().setFocus({ kind: 'none' });
+  setUI({ threadLayout: 'panel' });
 }
 
 export function focusChatInput() {
   document.querySelector<HTMLTextAreaElement>('textarea[data-chat-input]')?.focus();
 }
 
-export function branchFrom(nodeId: string) {
-  setUI({ isNewRootMode: false });
-  river().selectNode(nodeId);
-  setTimeout(focusChatInput, 50);
+export function closeTopLayer() {
+  const state = ui();
+  if (state.dialog) closeDialog();
+  else if (state.threadLayout === 'full') setUI({ threadLayout: 'panel' });
+  else if (state.page === 'settings') setUI({ page: 'canvas' });
+  else if (river().focus.kind !== 'none') closeThread();
 }
 
-export function viewMessage(nodeId: string) {
-  const node = river().currentRiver?.nodes[nodeId];
-  if (node) setUI({ viewingMessage: node, showMessageViewer: true });
-}
-
-export async function showRiverDashboard() {
-  await river().refreshRivers(true);
-  setUI({ showRiverDashboard: true });
-}
-
-export async function setChatModels(modelIds: string[]) {
-  await river().updateSettings({ selectedModelIds: modelIds }, true);
-}
-
-export function upgradeFromCreditWarning(tier: 'pro' | 'max') {
-  analytics.capture('upgrade_prompt_clicked', { source: 'credit_warning', target_tier: tier });
-  void useSubscriptionStore.getState().upgradeToTier(tier);
+export function selectedNodeId(): string | null {
+  return focusedNodeId(river().focus);
 }

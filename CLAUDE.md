@@ -59,7 +59,7 @@ npm run serve             # build + firebase emulators (functions only)
 ## CI
 
 - `ci.yml` (pull_request): root install, typecheck, unit tests, frontend build; functions install/build (+ tests if present).
-- `deploy-firebase.yml` (push to main): same checks job, then deploy (needs checks; `concurrency: deploy-firebase` prevents racing deploys).
+- `deploy-firebase.yml` (push to main): same checks job, then deploys functions and rules, then triggers the Cloudflare Pages build of `main` (needs the `CLOUDFLARE_API_TOKEN` secret and `CLOUDFLARE_ACCOUNT_ID` variable). Pages' own automatic production deploys are off, so the frontend never goes live before the backend it needs. `concurrency: deploy-firebase` prevents racing deploys.
 - Lint is NOT a CI gate yet — the codebase hasn't been formatted/cleaned, so most style/`any` findings are warnings. Don't add new errors; tighten rules over time.
 
 ## E2E tests (local only — not in CI)
@@ -73,5 +73,6 @@ The Playwright suite needs a real Firebase project config and therefore does not
 ## Conventions
 
 - Do not edit generated output (`dist/`, `functions/lib/`, `coverage/`).
+- Rivers are stored as a metadata doc `users/{uid}/rivers/{id}` plus one doc per message in its `nodes` subcollection. Rivers saved in the old single-doc layout (a `nodes` map) are moved on load. `saveRiver` writes only changed messages.
 - Firestore access goes through `src/services/firestore-storage.ts`; callable functions through `src/services/cloud-functions.ts` — don't scatter raw Firebase calls in components.
 - ESLint flat config lives in `eslint.config.js`; Prettier in `.prettierrc`.

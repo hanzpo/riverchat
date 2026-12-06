@@ -17,6 +17,11 @@
   overflow: hidden;
 }
 
+.graph-canvas .react-flow__panel.bottom.left,
+.graph-canvas .react-flow__panel.bottom.right {
+  margin: 20px;
+}
+
 .graph-canvas .react-flow__controls {
   background: var(--color-background-secondary);
   border: 1px solid var(--color-border);
@@ -26,10 +31,10 @@
 }
 
 .graph-canvas .react-flow__controls-button {
-  box-sizing: content-box;
-  width: 30px;
-  height: 30px;
-  padding: 5px;
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   background: transparent;
   border: none;
   border-bottom: 1px solid var(--color-border);
@@ -43,8 +48,8 @@
 
 .graph-canvas .react-flow__controls-button svg {
   fill: var(--color-text-secondary);
-  max-width: 12px;
-  max-height: 12px;
+  max-width: 10px;
+  max-height: 10px;
 }
 
 .graph-canvas .react-flow__controls-button:hover {

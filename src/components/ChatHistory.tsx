@@ -131,7 +131,7 @@ export default function ChatHistory({ layout, onClose, onPopOut }: Props) {
   const showMultiModelPrompt =
     !multiModelDismissed && completedReplies > 0 && modelIds.length === 1 && maxModels > 1;
   const showUpgradeNudge =
-    !upgradeNudgeDismissed && !showMultiModelPrompt && tier === 'free' && completedReplies >= 2;
+    !upgradeNudgeDismissed && !showMultiModelPrompt && tier === 'free' && completedReplies >= 6;
 
   useLayoutEffect(() => {
     const tailChanged = tail?.id !== lastTailIdRef.current;

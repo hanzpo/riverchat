@@ -21,7 +21,7 @@ const river = () => useRiverStore.getState();
 const ui = () => useUIStore.getState();
 
 const VISITED_KEY = 'riverchat:visited';
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const AUTH_PROMPT_AT = 5;
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -278,10 +278,7 @@ function startTour() {
     messageCount: settings.messageCount ?? 0,
     sessionCount: (settings.sessionCount ?? 0) + 1,
   });
-  river().updateSettings({
-    ...tourSettings(),
-    firstVisitTimestamp: settings.firstVisitTimestamp ?? Date.now(),
-  });
+  river().updateSettings(tourSettings());
 }
 
 export const onboarding = {
@@ -313,27 +310,14 @@ function recordMessageMilestones() {
   setUI({ messageCount: ui().messageCount + 1 });
   river().updateSettings(tourSettings());
 
-  if (!ui().currentUser?.isAnonymous) return;
-  const count = ui().messageCount;
-  const rivers = river().allRivers.length;
-  const firstVisit = river().settings.firstVisitTimestamp;
-
-  const prompt =
-    count === 3
-      ? { trigger: 'third_message', message: 'Sign in to keep your conversations on every device' }
-      : rivers >= 2 && count === 5
-        ? { trigger: 'multiple_rivers', message: `Sign in to keep your ${rivers} rivers safe` }
-        : firstVisit && Date.now() - firstVisit > WEEK_MS && !ui().authPrompt
-          ? { trigger: 'seven_days', message: 'Sign in to sync your rivers' }
-          : null;
-  if (!prompt) return;
-  setUI({ authPrompt: prompt.message });
-  analytics.capture('upgrade_prompt_shown', { source: 'auth_banner', trigger: prompt.trigger });
+  if (!ui().currentUser?.isAnonymous || ui().messageCount !== AUTH_PROMPT_AT) return;
+  setUI({ authPrompt: true });
+  analytics.capture('upgrade_prompt_shown', { source: 'auth_banner', trigger: 'message_count' });
 }
 
 export async function signInWithGoogle(useExistingAccount = false) {
   await AuthService.signInWithGoogle(useExistingAccount);
-  setUI({ currentUser: toPanelUser((await AuthService.currentUser()) ?? null), authPrompt: null });
+  setUI({ currentUser: toPanelUser((await AuthService.currentUser()) ?? null), authPrompt: false });
   closeDialog();
   showToast('Signed in', 'success');
 }

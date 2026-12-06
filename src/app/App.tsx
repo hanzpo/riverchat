@@ -3,7 +3,15 @@ import { useShallow } from 'zustand/react/shallow';
 import { Plus, CheckCircle, WarningCircle, Info } from '@phosphor-icons/react';
 import { useRiverStore, type RiverState } from '../stores/river';
 import { useSubscriptionStore, creditLevel } from '../stores/subscription';
-import { useUIStore, setUI, showToast, openDialog, closeDialog, activeTip, type Dialog } from '../stores/ui';
+import {
+  useUIStore,
+  setUI,
+  showToast,
+  openDialog,
+  closeDialog,
+  activeTip,
+  type Dialog,
+} from '../stores/ui';
 import { analytics } from '../lib/analytics';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useModalA11y } from '../hooks/useModalA11y';
@@ -42,7 +50,9 @@ function riverList(s: RiverState) {
   const current = s.currentRiver;
   if (!current) return s.allRivers;
   const nodeCount = Object.keys(current.nodes).length;
-  return s.allRivers.map((r) => (r.id === current.id ? { ...r, name: current.name, nodeCount } : r));
+  return s.allRivers.map((r) =>
+    r.id === current.id ? { ...r, name: current.name, nodeCount } : r
+  );
 }
 
 function DialogLayer({ dialog }: { dialog: Dialog }) {
@@ -130,7 +140,8 @@ function FullThread() {
 function Toast() {
   const toast = useUIStore((s) => s.toast);
   if (!toast) return null;
-  const Icon = toast.type === 'success' ? CheckCircle : toast.type === 'error' ? WarningCircle : Info;
+  const Icon =
+    toast.type === 'success' ? CheckCircle : toast.type === 'error' ? WarningCircle : Info;
   return (
     <div className={`toast z-[800] toast-${toast.type}`} role="status" aria-live="polite">
       <Icon size={16} />
@@ -214,6 +225,18 @@ export default function App() {
               New thread
             </button>
           )}
+
+          {ui.authPrompt && isAnonymous && !ui.dialog && !tip && onCanvas && (
+            <Suspense fallback={null}>
+              <AuthPromptBanner
+                onSignIn={() => {
+                  openDialog({ kind: 'auth' });
+                  analytics.capture('upgrade_prompt_clicked', { source: 'auth_banner' });
+                }}
+                onDismiss={() => setUI({ authPrompt: false })}
+              />
+            </Suspense>
+          )}
         </div>
 
         {showPanel && (
@@ -242,17 +265,6 @@ export default function App() {
           />
         )}
 
-        {ui.authPrompt && isAnonymous && !ui.dialog && (
-          <AuthPromptBanner
-            message={ui.authPrompt}
-            onSignIn={() => {
-              openDialog({ kind: 'auth' });
-              analytics.capture('upgrade_prompt_clicked', { source: 'auth_banner' });
-            }}
-            onDismiss={() => setUI({ authPrompt: null })}
-          />
-        )}
-
         {ui.page === 'settings' && (
           <SettingsPage
             currentUser={ui.currentUser}
@@ -265,7 +277,12 @@ export default function App() {
 
         {ui.dialog && <DialogLayer dialog={ui.dialog} />}
 
-        {!ui.dialog && <CreditWarningBanner level={level} onUpgrade={(tier) => upgrade(tier, 'credit_warning')} />}
+        {!ui.dialog && (
+          <CreditWarningBanner
+            level={level}
+            onUpgrade={(tier) => upgrade(tier, 'credit_warning')}
+          />
+        )}
       </Suspense>
 
       <Toast />

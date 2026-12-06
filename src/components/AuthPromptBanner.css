@@ -1,23 +1,25 @@
 .apb-banner {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 8px 8px 14px;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
   border-radius: 10px;
   background: var(--color-background-elevated);
-  border: 1px solid var(--color-border-light);
-  box-shadow: var(--shadow-lg);
-  color: var(--color-text-primary);
-  animation: apb-enter 0.2s ease;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
 }
 
-@keyframes apb-enter {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.apb-signin {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.apb-signin:hover {
+  background: var(--color-background-hover);
 }

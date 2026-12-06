@@ -40,7 +40,6 @@ export interface Settings {
   dismissedTips?: string[];
   messageCount?: number;
   sessionCount?: number;
-  firstVisitTimestamp?: number;
 }
 
 export type NodeType = 'user' | 'ai';

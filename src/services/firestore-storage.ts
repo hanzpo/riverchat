@@ -35,7 +35,6 @@ function normalizeSettings(raw: Record<string, any> | undefined | null): Setting
     dismissedTips: data.dismissedTips || [],
     messageCount: data.messageCount || 0,
     sessionCount: data.sessionCount || 0,
-    firstVisitTimestamp: data.firstVisitTimestamp ?? undefined,
   };
 }
 
@@ -47,7 +46,6 @@ function settingsForFirestore(settings: Settings) {
     dismissedTips: settings.dismissedTips || [],
     messageCount: settings.messageCount || 0,
     sessionCount: settings.sessionCount || 0,
-    firstVisitTimestamp: settings.firstVisitTimestamp ?? null,
     updatedAt: serverTimestamp(),
   };
 }

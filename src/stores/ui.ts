@@ -39,11 +39,6 @@ export const TOUR_TIPS: TourTip[] = [
     isDue: (s) => s.hasReceivedFirstAIResponse,
   },
   {
-    id: 'add_model',
-    message: 'Add another model to compare answers side by side.',
-    isDue: (s) => s.messageCount >= 3,
-  },
-  {
     id: 'highlight_text',
     message: 'Select text in a reply to branch from it.',
     isDue: (s) => s.messageCount >= 5,
@@ -71,7 +66,7 @@ export interface UIState extends TourProgress {
   currentUser: ChatPanelUser | null;
   signingOut: boolean;
   toast: { message: string; type: ToastType } | null;
-  authPrompt: string | null;
+  authPrompt: boolean;
   hasMultipleNodesSelected: boolean;
   showMinimap: boolean;
   isSendingMessage: boolean;
@@ -88,7 +83,7 @@ export const useUIStore = create<UIState>()(() => ({
   currentUser: null,
   signingOut: false,
   toast: null,
-  authPrompt: null,
+  authPrompt: false,
   hasMultipleNodesSelected: false,
   showMinimap: true,
   isSendingMessage: false,

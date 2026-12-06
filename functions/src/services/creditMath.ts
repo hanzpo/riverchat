@@ -31,10 +31,10 @@ export function splitDeduction(
 ): DeductionSplit {
   let remaining = amountCents;
 
-  const subDeduction = Math.min(subCredits, remaining);
+  const subDeduction = Math.min(Math.max(subCredits, 0), remaining);
   remaining -= subDeduction;
 
-  const prepaidDeduction = Math.min(prepaidCredits, remaining);
+  const prepaidDeduction = Math.min(Math.max(prepaidCredits, 0), remaining);
   remaining -= prepaidDeduction;
 
   let prepaidAfter = prepaidCredits - prepaidDeduction;
@@ -106,7 +106,7 @@ export function computeReconciledBalances(
     if (!epochChanged) {
       // Only deduct from subscription credits if the balance hasn't been
       // replaced since the reservation was made.
-      const subDeduction = Math.min(subCredits, remaining);
+      const subDeduction = Math.min(Math.max(subCredits, 0), remaining);
       subCredits -= subDeduction;
       remaining -= subDeduction;
     }
@@ -115,4 +115,16 @@ export function computeReconciledBalances(
   }
 
   return { subCredits, prepaidCredits, droppedSubscriptionRefund };
+}
+
+/**
+ * Subscription balance after a mid-period plan change: shift by the
+ * allowance difference, bounded to [0, newAllowance].
+ */
+export function planChangeSubCredits(
+  subCredits: number,
+  oldAllowance: number,
+  newAllowance: number
+): number {
+  return Math.min(newAllowance, Math.max(0, subCredits + newAllowance - oldAllowance));
 }

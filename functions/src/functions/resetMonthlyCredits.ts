@@ -1,6 +1,7 @@
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import * as admin from 'firebase-admin';
 import { TIER_CONFIGS } from '../config/tiers.js';
+import { isExpiredFreeUser } from '../services/credits.js';
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -76,15 +77,17 @@ async function resetBatch(
         if (!userDoc.exists) return;
 
         const data = userDoc.data()!;
-        // Re-validate tier inside the transaction to avoid racing with upgrades
-        if (data.subscriptionTier !== 'free') return;
+        // Re-validate inside the transaction: the user may have upgraded or
+        // been reset lazily by reserveCredits since the query ran.
+        if (!isExpiredFreeUser(data)) return;
 
         const newPeriodEnd = new Date();
         newPeriodEnd.setDate(newPeriodEnd.getDate() + 30);
 
-        const currentEpoch: number = userDoc.data()!.creditEpoch ?? 0;
+        const currentEpoch: number = data.creditEpoch ?? 0;
         tx.update(userRef, {
           subscriptionCredits: TIER_CONFIGS.free.monthlyCredits,
+          creditTier: 'free',
           creditEpoch: currentEpoch + 1,
           currentPeriodEnd:
             admin.firestore.Timestamp.fromDate(newPeriodEnd),
@@ -101,8 +104,8 @@ async function resetBatch(
           timestamp: admin.firestore.FieldValue.serverTimestamp(),
           balanceAfter: {
             subscription: TIER_CONFIGS.free.monthlyCredits,
-            prepaid: userDoc.data()!.prepaidCredits ?? 0,
-            total: TIER_CONFIGS.free.monthlyCredits + (userDoc.data()!.prepaidCredits ?? 0),
+            prepaid: data.prepaidCredits ?? 0,
+            total: TIER_CONFIGS.free.monthlyCredits + (data.prepaidCredits ?? 0),
           },
         });
       })

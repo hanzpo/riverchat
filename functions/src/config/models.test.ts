@@ -4,6 +4,10 @@ import {
   getModelConfig,
   calculateCostCents,
   toMicroDollarsPerMillion,
+  planOutputBudget,
+  userCostCentsFromUsd,
+  DEFAULT_MAX_OUTPUT_TOKENS,
+  MIN_OUTPUT_TOKENS,
 } from './models.js';
 import { MARKUP_MULTIPLIER } from './tiers.js';
 
@@ -149,5 +153,77 @@ describe('calculateCostCents', () => {
 
     const more = calculateCostCents('openai/gpt-5.6-sol', 50_001, 10_000);
     expect(more.userCostCents).toBeGreaterThanOrEqual(a.userCostCents);
+  });
+});
+
+describe('userCostCentsFromUsd', () => {
+  it('applies the markup and rounds up to whole cents', () => {
+    expect(userCostCentsFromUsd(0)).toBe(0);
+    expect(userCostCentsFromUsd(0.000001)).toBe(1);
+    expect(userCostCentsFromUsd(0.0123)).toBe(2);
+  });
+
+  it('has no float drift on exact values', () => {
+    expect(userCostCentsFromUsd(0.02)).toBe(3);
+    expect(userCostCentsFromUsd(1)).toBe(150);
+  });
+
+  it('matches token math for the same usage', () => {
+    // claude-sonnet-5: 1000 * $3/M + 2000 * $15/M = $0.033
+    const fromTokens = calculateCostCents('anthropic/claude-sonnet-5', 1000, 2000);
+    expect(userCostCentsFromUsd(0.033)).toBe(fromTokens.userCostCents);
+  });
+});
+
+describe('planOutputBudget', () => {
+  const sonnet = 'anthropic/claude-sonnet-5';
+
+  it('uses the full output cap when the balance covers it', () => {
+    // prompt: 1000 * $4.5/M = 0.45c; cap: 16384 * $22.5/M = 36.864c -> 38c total
+    expect(planOutputBudget(sonnet, 1000, 1000)).toEqual({
+      maxTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+      promptCostCents: 1,
+      reserveCents: 38,
+    });
+  });
+
+  it('shrinks max_tokens to what the balance can pay for', () => {
+    // (10c - 0.45c) / 22.5e-4 c per token = 4244 tokens
+    expect(planOutputBudget(sonnet, 1000, 10)).toEqual({
+      maxTokens: 4244,
+      promptCostCents: 1,
+      reserveCents: 10,
+    });
+  });
+
+  it('floors max_tokens at the minimum and reserves only the balance', () => {
+    expect(planOutputBudget(sonnet, 1000, 1)).toEqual({
+      maxTokens: MIN_OUTPUT_TOKENS,
+      promptCostCents: 1,
+      reserveCents: 1,
+    });
+  });
+
+  it('returns null when the balance does not cover the prompt', () => {
+    // 1M prompt tokens * $4.5/M = 450c
+    expect(planOutputBudget(sonnet, 1_000_000, 449)).toBeNull();
+    expect(planOutputBudget(sonnet, 1_000_000, 450)?.promptCostCents).toBe(450);
+  });
+
+  it('never reserves more than the balance and keeps max_tokens in range', () => {
+    for (const model of MODEL_CATALOG) {
+      for (const available of [1, 7, 55, 333, 5000, 1_000_000]) {
+        const plan = planOutputBudget(model.id, 2000, available);
+        if (!plan) continue;
+        expect(plan.reserveCents).toBeLessThanOrEqual(available);
+        expect(plan.reserveCents).toBeGreaterThanOrEqual(1);
+        expect(plan.maxTokens).toBeGreaterThanOrEqual(MIN_OUTPUT_TOKENS);
+        expect(plan.maxTokens).toBeLessThanOrEqual(DEFAULT_MAX_OUTPUT_TOKENS);
+        if (plan.maxTokens > MIN_OUTPUT_TOKENS) {
+          const cost = calculateCostCents(model.id, 2000, plan.maxTokens).userCostCents;
+          expect(cost).toBeLessThanOrEqual(available);
+        }
+      }
+    }
   });
 });

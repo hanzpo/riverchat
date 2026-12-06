@@ -1,4 +1,5 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { redirectOrigin } from '../config/origins.js';
 import * as admin from 'firebase-admin';
 import { createPortalSession as createPortal } from '../services/stripe.js';
 
@@ -25,11 +26,7 @@ export const createPortalSession = onCall(
       );
     }
 
-    const ALLOWED_ORIGINS = ['https://riverchat.app', 'http://localhost:5173'];
-    const requestOrigin = request.rawRequest.headers.origin;
-    const origin = (requestOrigin && ALLOWED_ORIGINS.includes(requestOrigin))
-      ? requestOrigin
-      : 'https://riverchat.app';
+    const origin = redirectOrigin(request.rawRequest.headers.origin);
     const url = await createPortal(customerId, origin);
 
     return { url };

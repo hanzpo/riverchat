@@ -79,6 +79,10 @@ const MODEL_DEFS: ModelDef[] = [
 const MICRO_DOLLARS_PER_DOLLAR = 1_000_000;
 const MICRO_DOLLARS_PER_CENT = 10_000;
 const TOKENS_PER_MILLION = 1_000_000;
+const CENTS_DIVISOR = TOKENS_PER_MILLION * MICRO_DOLLARS_PER_CENT;
+
+export const DEFAULT_MAX_OUTPUT_TOKENS = 16_384;
+export const MIN_OUTPUT_TOKENS = 256;
 
 /** Convert a dollars-per-million-tokens price to integer micro-dollars per million tokens */
 export function toMicroDollarsPerMillion(dollarsPerMillion: number): number {
@@ -139,14 +143,65 @@ export function calculateCostCents(
 
   // tokens * (micro-dollars / 1M tokens) = micro-dollars * 1M; divide once
   // by (1M * micro-dollars-per-cent) and round up at the final step.
-  const centsDivisor = TOKENS_PER_MILLION * MICRO_DOLLARS_PER_CENT;
   const ourNumerator =
     promptTokens * ourPromptMicro + completionTokens * ourCompletionMicro;
   const userNumerator =
     promptTokens * userPromptMicro + completionTokens * userCompletionMicro;
 
   return {
-    ourCostCents: Math.ceil(ourNumerator / centsDivisor),
-    userCostCents: Math.ceil(userNumerator / centsDivisor),
+    ourCostCents: Math.ceil(ourNumerator / CENTS_DIVISOR),
+    userCostCents: Math.ceil(userNumerator / CENTS_DIVISOR),
+  };
+}
+
+/** User charge in integer cents for an OpenRouter-reported cost in USD. */
+export function userCostCentsFromUsd(costUsd: number): number {
+  const microDollars = Math.round(costUsd * MICRO_DOLLARS_PER_DOLLAR);
+  return Math.ceil((microDollars * MARKUP_MULTIPLIER) / MICRO_DOLLARS_PER_CENT);
+}
+
+export interface OutputBudget {
+  maxTokens: number;
+  promptCostCents: number;
+  reserveCents: number;
+}
+
+/**
+ * Largest max_tokens the user can pay for, clamped to
+ * [minOutputTokens, maxOutputTokens], and the cents to reserve for it.
+ * Returns null when the balance does not cover the prompt.
+ */
+export function planOutputBudget(
+  modelId: string,
+  promptTokens: number,
+  availableCents: number,
+  maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+  minOutputTokens = MIN_OUTPUT_TOKENS
+): OutputBudget | null {
+  const model = getModelConfig(modelId);
+  if (!model) {
+    throw new Error(`Unknown model: ${modelId}`);
+  }
+  const promptMicro = markupMicroDollarsPerMillion(model.openRouterPricing.prompt);
+  const completionMicro = markupMicroDollarsPerMillion(model.openRouterPricing.completion);
+  const promptNumerator = promptTokens * promptMicro;
+  const promptCostCents = Math.max(Math.ceil(promptNumerator / CENTS_DIVISOR), 1);
+  if (availableCents < promptCostCents) return null;
+
+  const costFor = (tokens: number) =>
+    Math.ceil((promptNumerator + tokens * completionMicro) / CENTS_DIVISOR);
+
+  let maxTokens = maxOutputTokens;
+  if (availableCents < costFor(maxOutputTokens)) {
+    const affordable = Math.floor(
+      (availableCents * CENTS_DIVISOR - promptNumerator) / completionMicro
+    );
+    maxTokens = Math.max(minOutputTokens, Math.min(affordable, maxOutputTokens));
+  }
+
+  return {
+    maxTokens,
+    promptCostCents,
+    reserveCents: Math.max(1, Math.min(costFor(maxTokens), availableCents)),
   };
 }

@@ -10,7 +10,7 @@ const db = admin.firestore();
 
 let stripeInstance: Stripe | null = null;
 
-function getStripe(): Stripe {
+export function getStripe(): Stripe {
   if (!stripeInstance) {
     const key = process.env.STRIPE_SECRET_KEY;
     if (!key) throw new Error('STRIPE_SECRET_KEY not configured');
@@ -20,11 +20,6 @@ function getStripe(): Stripe {
     });
   }
   return stripeInstance;
-}
-
-/** Expose the Stripe instance for use by other modules (e.g. webhook handler). */
-export function getStripeInstance(): Stripe {
-  return getStripe();
 }
 
 const SENTINEL_TIMEOUT_MS = 60_000; // 60 seconds
@@ -180,6 +175,39 @@ export async function createTopupCheckout(
   });
 
   return session.url!;
+}
+
+/**
+ * Move an existing subscription to a new price. Prorations are invoiced and
+ * charged at once; the call fails if that payment does not succeed.
+ */
+export async function changeSubscriptionPlan(
+  subscription: Stripe.Subscription,
+  priceId: string
+): Promise<void> {
+  const item = subscription.items.data[0];
+  if (!item) {
+    throw new Error(`Subscription ${subscription.id} has no items`);
+  }
+  await getStripe().subscriptions.update(subscription.id, {
+    items: [{ id: item.id, price: priceId }],
+    proration_behavior: 'always_invoice',
+    payment_behavior: 'error_if_incomplete',
+  });
+}
+
+/**
+ * Retrieve a subscription, or null if Stripe no longer has it.
+ */
+export async function retrieveSubscription(
+  subscriptionId: string
+): Promise<Stripe.Subscription | null> {
+  try {
+    return await getStripe().subscriptions.retrieve(subscriptionId);
+  } catch (err) {
+    if ((err as { code?: string }).code === 'resource_missing') return null;
+    throw err;
+  }
 }
 
 /**

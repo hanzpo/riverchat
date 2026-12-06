@@ -36,11 +36,11 @@ service cloud.firestore {
           'stripeCustomerId', 'stripeSubscriptionId',
           'currentPeriodStart', 'currentPeriodEnd', 'creditEpoch'
         ]);
+      // Billing and credit fields are server-owned; clients may only touch
+      // the profile fields written by src/services/auth.ts.
       allow update: if isOwner(userId)
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'subscriptionTier', 'subscriptionCredits', 'prepaidCredits',
-          'stripeCustomerId', 'stripeSubscriptionId',
-          'currentPeriodEnd', 'currentPeriodStart', 'creditEpoch'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'email', 'displayName', 'lastLoginAt'
         ]);
       allow delete: if false; // Prevent deletion through client
 

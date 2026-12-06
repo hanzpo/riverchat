@@ -1,8 +1,8 @@
 import { onRequest } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import Stripe from 'stripe';
-import { constructWebhookEvent, getStripeInstance } from '../services/stripe.js';
-import { addCredits } from '../services/credits.js';
+import { constructWebhookEvent, retrieveSubscription } from '../services/stripe.js';
+import { applyCreditChange } from '../services/credits.js';
 import {
   TIER_CONFIGS,
   getTierFromPriceId,
@@ -14,6 +14,8 @@ if (!admin.apps.length) {
 }
 
 const db = admin.firestore();
+
+const FREE_PERIOD_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const stripeWebhook = onRequest(
   {
@@ -56,7 +58,6 @@ export const stripeWebhook = onRequest(
           res.status(200).json({ received: true, duplicate: true });
           return;
         }
-        // Event was claimed but failed — allow retry by continuing
       } else {
         throw err;
       }
@@ -65,47 +66,35 @@ export const stripeWebhook = onRequest(
     try {
       switch (event.type) {
         case 'checkout.session.completed':
-          await handleCheckoutCompleted(
-            event.data.object as Stripe.Checkout.Session
-          );
+        case 'checkout.session.async_payment_succeeded':
+          await handleCheckoutCompleted(event.data.object);
           break;
 
         case 'customer.subscription.updated':
-          await handleSubscriptionUpdated(
-            event.data.object as Stripe.Subscription
-          );
+          await handleSubscriptionUpdated(event.data.object);
           break;
 
         case 'customer.subscription.deleted':
-          await handleSubscriptionDeleted(
-            event.data.object as Stripe.Subscription
-          );
+          await handleSubscriptionDeleted(event.data.object);
           break;
 
         case 'invoice.payment_succeeded':
-          await handleInvoicePaymentSucceeded(
-            event.data.object as Stripe.Invoice
-          );
+          await handleInvoicePaymentSucceeded(event.data.object);
           break;
 
         case 'invoice.payment_failed':
-          await handleInvoicePaymentFailed(
-            event.data.object as Stripe.Invoice
-          );
+          await handleInvoicePaymentFailed(event.data.object);
           break;
 
         default:
           console.log(`Unhandled event type: ${event.type}`);
       }
 
-      // Mark event as fully processed
       await eventRef.update({
         processedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
     } catch (err) {
       console.error(`Error processing ${event.type}:`, err);
-      // Keep the claim but mark as failed — the retry logic above will
-      // allow re-processing of events without processedAt
       await eventRef.update({
         failedAt: admin.firestore.FieldValue.serverTimestamp(),
         error: String(err),
@@ -118,6 +107,28 @@ export const stripeWebhook = onRequest(
   }
 );
 
+function customerIdOf(
+  customer: string | Stripe.Customer | Stripe.DeletedCustomer | null
+): string | null {
+  if (!customer) return null;
+  return typeof customer === 'string' ? customer : customer.id;
+}
+
+function subscriptionIdOf(
+  subscription: string | Stripe.Subscription | null
+): string | null {
+  if (!subscription) return null;
+  return typeof subscription === 'string' ? subscription : subscription.id;
+}
+
+function isLive(status: Stripe.Subscription.Status): boolean {
+  return status === 'active' || status === 'trialing';
+}
+
+function periodEndTimestamp(subscription: Stripe.Subscription): admin.firestore.Timestamp {
+  return admin.firestore.Timestamp.fromMillis(subscription.current_period_end * 1000);
+}
+
 async function handleCheckoutCompleted(
   session: Stripe.Checkout.Session
 ): Promise<void> {
@@ -128,27 +139,19 @@ async function handleCheckoutCompleted(
   }
 
   if (session.mode === 'subscription') {
-    // Subscription checkout — tier upgrade
-    // The actual credit assignment happens in invoice.payment_succeeded
-    // which fires alongside checkout.session.completed for the first payment.
-    // Here we just set the tier and Stripe IDs.
-    const subscriptionId =
-      typeof session.subscription === 'string'
-        ? session.subscription
-        : session.subscription?.id;
-
+    // Credits are assigned by invoice.payment_succeeded; here we link the
+    // subscription and set the tier from its price (never from metadata).
+    const subscriptionId = subscriptionIdOf(session.subscription);
     if (!subscriptionId) {
       throw new Error(
         `handleCheckoutCompleted: no subscription ID on session ${session.id} for user ${uid}`
       );
     }
 
-    // Derive tier from the subscription's price ID (not session metadata)
-    // to avoid silent mis-assignment if metadata is missing or tampered with.
-    // Fail closed on unrecognized price IDs: throwing returns a 500 so
-    // Stripe retries, rather than guessing a tier.
-    const stripe = getStripeInstance();
-    const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+    const subscription = await retrieveSubscription(subscriptionId);
+    if (!subscription) {
+      throw new Error(`handleCheckoutCompleted: subscription ${subscriptionId} not found`);
+    }
     const priceId = subscription.items.data[0]?.price?.id;
     const tier: SubscriptionTier | null = getTierFromPriceId(priceId);
     if (!tier) {
@@ -157,109 +160,123 @@ async function handleCheckoutCompleted(
       );
     }
 
+    const customerId = customerIdOf(session.customer);
     await db.doc(`users/${uid}`).update({
-      subscriptionTier: tier,
       stripeSubscriptionId: subscriptionId,
-      stripeCustomerId: session.customer as string,
+      ...(customerId && { stripeCustomerId: customerId }),
+      subscriptionStatus: subscription.status,
+      ...(isLive(subscription.status) && {
+        subscriptionTier: tier,
+        currentPeriodEnd: periodEndTimestamp(subscription),
+      }),
     });
   } else if (session.mode === 'payment') {
-    // One-time payment — credit top-up
+    if (session.payment_status !== 'paid') {
+      console.log(`Top-up session ${session.id} not paid yet (${session.payment_status})`);
+      return;
+    }
     const amountCents = parseInt(session.metadata?.amountCents || '0', 10);
     if (amountCents > 0) {
-      await addCredits(
+      await applyCreditChange(
         uid,
-        amountCents,
-        'topup',
-        `Credit top-up: $${(amountCents / 100).toFixed(2)}`,
         {
-          stripePaymentIntentId: session.payment_intent as string,
-          idempotencyKey: session.id,
-        }
+          type: 'topup',
+          amountCents,
+          stripePaymentIntentId:
+            typeof session.payment_intent === 'string'
+              ? session.payment_intent
+              : session.payment_intent?.id,
+        },
+        `Credit top-up: $${(amountCents / 100).toFixed(2)}`,
+        session.id
       );
     }
   }
 }
 
 async function handleSubscriptionUpdated(
-  subscription: Stripe.Subscription
+  eventSubscription: Stripe.Subscription
 ): Promise<void> {
-  const customerId =
-    typeof subscription.customer === 'string'
-      ? subscription.customer
-      : subscription.customer.id;
+  const user = await findUserForSubscription(
+    customerIdOf(eventSubscription.customer),
+    eventSubscription.id
+  );
+  if (!user) return;
 
-  const uid = await findUidByCustomerId(customerId);
-  if (!uid) return;
+  // Events can arrive out of order: act on Stripe's current state.
+  const subscription = await retrieveSubscription(eventSubscription.id);
+  if (!subscription || ['canceled', 'unpaid', 'incomplete_expired'].includes(subscription.status)) {
+    await downgradeToFree(user.ref, eventSubscription.id);
+    return;
+  }
+  if (!isLive(subscription.status) && subscription.status !== 'past_due') return;
 
-  // Determine new tier from price metadata
   const priceId = subscription.items.data[0]?.price?.id;
   const tier = getTierFromPriceId(priceId);
   if (!tier) {
-    console.error(`Skipping subscription update for user ${uid}: unrecognized price ID ${priceId}`);
+    console.error(`Skipping subscription update for user ${user.id}: unrecognized price ID ${priceId}`);
     return;
   }
 
-  await db.doc(`users/${uid}`).update({
+  // Credit changes are applied only by handleInvoicePaymentSucceeded.
+  await user.ref.update({
     subscriptionTier: tier,
-    stripeSubscriptionId: subscription.id,
-    currentPeriodEnd: admin.firestore.Timestamp.fromMillis(
-      subscription.current_period_end * 1000
-    ),
+    subscriptionStatus: subscription.status,
+    currentPeriodEnd: periodEndTimestamp(subscription),
   });
-
-  // Credit resets are handled exclusively by handleInvoicePaymentSucceeded
-  // to avoid double-resets when both events fire for the same subscription change.
 }
 
 async function handleSubscriptionDeleted(
   subscription: Stripe.Subscription
 ): Promise<void> {
-  const customerId =
-    typeof subscription.customer === 'string'
-      ? subscription.customer
-      : subscription.customer.id;
+  const user = await findUserForSubscription(
+    customerIdOf(subscription.customer),
+    subscription.id
+  );
+  if (!user) return;
+  await downgradeToFree(user.ref, subscription.id);
+}
 
-  const uid = await findUidByCustomerId(customerId);
-  if (!uid) return;
-
-  // Downgrade to free — keep prepaid credits, but reset subscription credits
-  // to the free-tier allowance so the user can't keep spending the paid
-  // allowance after cancelling. Bumping creditEpoch in the same update
-  // invalidates in-flight reservations against the old subscription balance.
-  await db.doc(`users/${uid}`).update({
-    subscriptionTier: 'free',
-    stripeSubscriptionId: null,
-    subscriptionCredits: TIER_CONFIGS.free.monthlyCredits,
-    creditEpoch: admin.firestore.FieldValue.increment(1),
-    currentPeriodEnd: admin.firestore.Timestamp.fromMillis(
-      subscription.current_period_end * 1000
-    ),
+/**
+ * Downgrade to free if `subscriptionId` is still the user's current
+ * subscription. Prepaid credits are kept; the subscription balance is reset
+ * to the free allowance and the epoch bump voids in-flight refunds of the
+ * old paid balance.
+ */
+async function downgradeToFree(
+  userRef: FirebaseFirestore.DocumentReference,
+  subscriptionId: string
+): Promise<void> {
+  await db.runTransaction(async (tx) => {
+    const doc = await tx.get(userRef);
+    if (!doc.exists || doc.data()?.stripeSubscriptionId !== subscriptionId) return;
+    tx.update(userRef, {
+      subscriptionTier: 'free',
+      subscriptionStatus: 'canceled',
+      stripeSubscriptionId: null,
+      subscriptionCredits: TIER_CONFIGS.free.monthlyCredits,
+      creditTier: 'free',
+      creditEpoch: (doc.data()?.creditEpoch ?? 0) + 1,
+      currentPeriodEnd: admin.firestore.Timestamp.fromMillis(Date.now() + FREE_PERIOD_MS),
+    });
   });
 }
 
 async function handleInvoicePaymentFailed(
   invoice: Stripe.Invoice
 ): Promise<void> {
-  // Only subscription invoices are relevant
-  if (!invoice.subscription) return;
+  const subscriptionId = subscriptionIdOf(invoice.subscription);
+  if (!subscriptionId) return;
 
-  const customerId =
-    typeof invoice.customer === 'string'
-      ? invoice.customer
-      : invoice.customer?.id;
-  if (!customerId) return;
-
-  const uid = await findUidByCustomerId(customerId);
-  if (!uid) return;
+  const user = await findUserForSubscription(customerIdOf(invoice.customer), subscriptionId);
+  if (!user) return;
 
   console.error(
-    `Invoice payment failed for user ${uid} (customer ${customerId}, invoice ${invoice.id})`
+    `Invoice payment failed for user ${user.id} (invoice ${invoice.id})`
   );
 
-  // Mark the subscription as past due. Don't strip credits here — Stripe
-  // will send customer.subscription.updated/deleted as the dunning process
-  // concludes, and those handlers adjust tier/credits.
-  await db.doc(`users/${uid}`).update({
+  // Dunning ends in customer.subscription.updated/deleted, which adjust tier/credits.
+  await user.ref.update({
     subscriptionStatus: 'past_due',
   });
 }
@@ -267,63 +284,63 @@ async function handleInvoicePaymentFailed(
 async function handleInvoicePaymentSucceeded(
   invoice: Stripe.Invoice
 ): Promise<void> {
-  // Only process subscription invoices (not one-time payments)
-  if (!invoice.subscription) return;
+  const subscriptionId = subscriptionIdOf(invoice.subscription);
+  if (!subscriptionId) return;
 
-  const customerId =
-    typeof invoice.customer === 'string'
-      ? invoice.customer
-      : invoice.customer?.id;
-  if (!customerId) return;
+  const isCreate = invoice.billing_reason === 'subscription_create';
+  const user = await findUserForSubscription(
+    customerIdOf(invoice.customer),
+    subscriptionId,
+    isCreate
+  );
+  if (!user) return;
 
-  const uid = await findUidByCustomerId(customerId);
-  if (!uid) return;
-
-  const subscriptionId =
-    typeof invoice.subscription === 'string'
-      ? invoice.subscription
-      : invoice.subscription.id;
-
-  // Derive tier from the Stripe subscription's price, not from Firestore,
-  // to avoid a race with handleSubscriptionUpdated which writes the tier.
-  const stripe = (await import('../services/stripe.js')).getStripeInstance();
-  const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+  const subscription = await retrieveSubscription(subscriptionId);
+  if (!subscription) return;
   const priceId = subscription.items.data[0]?.price?.id;
   const tier = getTierFromPriceId(priceId);
   if (!tier) {
-    console.error(`Skipping invoice processing for user ${uid}: unrecognized price ID ${priceId}`);
+    console.error(`Skipping invoice processing for user ${user.id}: unrecognized price ID ${priceId}`);
     return;
   }
-  const tierConfig = TIER_CONFIGS[tier];
 
-  // Reset subscription credits for new billing period
-  await addCredits(
-    uid,
-    tierConfig.monthlyCredits,
-    'subscription_credit',
-    `Monthly credits reset (${tier} plan)`,
-    { idempotencyKey: invoice.id }
-  );
+  if (isCreate || invoice.billing_reason === 'subscription_cycle') {
+    await applyCreditChange(
+      user.id,
+      { type: 'subscription_credit', tier },
+      `Monthly credits reset (${tier} plan)`,
+      invoice.id
+    );
+  } else if (invoice.billing_reason === 'subscription_update') {
+    await applyCreditChange(
+      user.id,
+      { type: 'plan_change', tier },
+      `Plan changed to ${tier}`,
+      invoice.id
+    );
+  }
 
-  // Update period end
-  // Get period_end from invoice lines
-  const periodEnd = invoice.lines?.data?.[0]?.period?.end;
-  await db.doc(`users/${uid}`).update({
+  await user.ref.update({
     stripeSubscriptionId: subscriptionId,
-    // Payment succeeded — clear any past_due flag from a failed invoice
-    subscriptionStatus: 'active',
-    ...(periodEnd && {
-      currentPeriodEnd: admin.firestore.Timestamp.fromMillis(
-        periodEnd * 1000
-      ),
+    subscriptionStatus: subscription.status,
+    ...(isLive(subscription.status) && {
+      subscriptionTier: tier,
+      currentPeriodEnd: periodEndTimestamp(subscription),
     }),
   });
 }
 
-/** Find a Firebase UID by Stripe customer ID */
-async function findUidByCustomerId(
-  customerId: string
-): Promise<string | null> {
+/**
+ * Find the user for a Stripe customer, but only if `subscriptionId` is that
+ * user's current subscription (or, for a new subscription's first invoice,
+ * the user has none yet).
+ */
+async function findUserForSubscription(
+  customerId: string | null,
+  subscriptionId: string,
+  allowUnlinked = false
+): Promise<FirebaseFirestore.QueryDocumentSnapshot | null> {
+  if (!customerId) return null;
   const snapshot = await db
     .collection('users')
     .where('stripeCustomerId', '==', customerId)
@@ -335,5 +352,13 @@ async function findUidByCustomerId(
     return null;
   }
 
-  return snapshot.docs[0].id;
+  const user = snapshot.docs[0];
+  const current = user.data().stripeSubscriptionId ?? null;
+  if (current === subscriptionId || (allowUnlinked && current === null)) {
+    return user;
+  }
+  console.warn(
+    `Ignoring event for subscription ${subscriptionId}: user ${user.id} is on ${current}`
+  );
+  return null;
 }

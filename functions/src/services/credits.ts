@@ -1,7 +1,11 @@
 import * as admin from 'firebase-admin';
 import type { SubscriptionTier } from '../config/tiers.js';
 import { TIER_CONFIGS } from '../config/tiers.js';
-import { splitDeduction, computeReconciledBalances } from './creditMath.js';
+import {
+  splitDeduction,
+  computeReconciledBalances,
+  planChangeSubCredits,
+} from './creditMath.js';
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -42,7 +46,7 @@ function isUninitializedFreeUser(
  * need to be reset. This catches the gap between period expiry and
  * the daily scheduled reset job.
  */
-function isExpiredFreeUser(
+export function isExpiredFreeUser(
   data: FirebaseFirestore.DocumentData
 ): boolean {
   if ((data.subscriptionTier ?? 'free') !== 'free') return false;
@@ -70,9 +74,6 @@ export async function getBalance(uid: string): Promise<UserBalance> {
   }
   const data = doc.data()!;
 
-  // Return the would-be provisioned balance so the UI shows correct
-  // credits, without writing — the actual write happens transactionally
-  // in reserveCredits() or the daily scheduled reset job.
   if (isUninitializedFreeUser(data) || isExpiredFreeUser(data)) {
     const credits = TIER_CONFIGS.free.monthlyCredits;
     return {
@@ -95,85 +96,6 @@ export async function getBalance(uid: string): Promise<UserBalance> {
   };
 }
 
-/**
- * Check if user has at least `requiredCents` balance.
- */
-export async function hasEnoughBalance(
-  uid: string,
-  requiredCents: number
-): Promise<boolean> {
-  const balance = await getBalance(uid);
-  return balance.total >= requiredCents;
-}
-
-/**
- * Deduct credits from user's balance using a Firestore transaction.
- * Deducts from subscription credits first, then prepaid.
- * Returns the updated balances.
- */
-export async function deductCredits(
-  uid: string,
-  amountCents: number,
-  metadata: {
-    modelId: string;
-    promptTokens: number;
-    completionTokens: number;
-    description?: string;
-  }
-): Promise<DeductionResult> {
-  const userRef = db.doc(`users/${uid}`);
-
-  return db.runTransaction(async (tx) => {
-    const doc = await tx.get(userRef);
-    if (!doc.exists) {
-      throw new Error(`User ${uid} not found`);
-    }
-
-    const data = doc.data()!;
-    // Deduct from subscription credits first, then prepaid. Allow overage —
-    // don't fail the deduction for a completed response. The balance will go
-    // slightly negative on prepaid, which is fine.
-    const { subCredits, prepaidCredits } = splitDeduction(
-      data.subscriptionCredits ?? 0,
-      data.prepaidCredits ?? 0,
-      amountCents,
-      true
-    );
-
-    tx.update(userRef, {
-      subscriptionCredits: subCredits,
-      prepaidCredits: prepaidCredits,
-    });
-
-    // Write credit transaction record
-    const txRef = db.collection(`users/${uid}/creditTransactions`).doc();
-    tx.set(txRef, {
-      id: txRef.id,
-      userId: uid,
-      amount: -amountCents,
-      type: 'usage',
-      description:
-        metadata.description ??
-        `Chat completion: ${metadata.modelId}`,
-      modelUsed: metadata.modelId,
-      promptTokens: metadata.promptTokens,
-      completionTokens: metadata.completionTokens,
-      timestamp: admin.firestore.FieldValue.serverTimestamp(),
-      balanceAfter: {
-        subscription: subCredits,
-        prepaid: prepaidCredits,
-        total: subCredits + prepaidCredits,
-      },
-    });
-
-    return {
-      subscriptionCredits: subCredits,
-      prepaidCredits: prepaidCredits,
-      total: subCredits + prepaidCredits,
-    };
-  });
-}
-
 export interface CreditReservation {
   uid: string;
   reservedCents: number;
@@ -184,15 +106,15 @@ export interface CreditReservation {
 }
 
 /**
- * Atomically reserve credits before streaming begins.
- * Deducts the estimated amount inside a Firestore transaction so concurrent
- * requests cannot all pass the balance check before any deduction occurs.
+ * Atomically reserve credits before streaming begins. `plan` receives the
+ * total available balance inside the transaction and returns how much to
+ * reserve, or null if the user cannot afford the request.
  * Use reconcileReservation() after the stream completes to adjust.
  */
-export async function reserveCredits(
+export async function reserveCredits<T extends { reserveCents: number }>(
   uid: string,
-  estimatedCents: number
-): Promise<CreditReservation> {
+  plan: (availableCents: number) => T | null
+): Promise<CreditReservation & { plan: T }> {
   const userRef = db.doc(`users/${uid}`);
 
   const result = await db.runTransaction(async (tx) => {
@@ -203,33 +125,43 @@ export async function reserveCredits(
 
     const data = doc.data()!;
     let subCredits: number = data.subscriptionCredits ?? 0;
-    let prepaidCredits: number = data.prepaidCredits ?? 0;
+    const prepaidCredits: number = data.prepaidCredits ?? 0;
     let creditEpoch: number = data.creditEpoch ?? 0;
     const extraFields: Record<string, unknown> = {};
 
-    // Initialize or reset free-tier users within the transaction
     if (isUninitializedFreeUser(data) || isExpiredFreeUser(data)) {
       subCredits = TIER_CONFIGS.free.monthlyCredits;
       creditEpoch += 1;
       extraFields.subscriptionTier = 'free';
+      extraFields.creditTier = 'free';
       extraFields.currentPeriodEnd = admin.firestore.Timestamp.fromMillis(
         Date.now() + 30 * 24 * 60 * 60 * 1000
       );
       extraFields.creditEpoch = creditEpoch;
+
+      const resetRef = db.collection(`users/${uid}/creditTransactions`).doc();
+      tx.set(resetRef, {
+        id: resetRef.id,
+        userId: uid,
+        amount: subCredits,
+        type: 'subscription_credit',
+        description: 'Monthly free credits reset',
+        timestamp: admin.firestore.FieldValue.serverTimestamp(),
+        balanceAfter: {
+          subscription: subCredits,
+          prepaid: prepaidCredits,
+          total: subCredits + prepaidCredits,
+        },
+      });
     }
 
     const total = subCredits + prepaidCredits;
-
-    // Intentional 1-cent minimum: even a zero-cost estimate (e.g. a tiny
-    // prompt that rounds to 0 cents) requires at least 1 cent of balance,
-    // so users with no credits at all cannot start streams for free.
-    if (total < Math.max(estimatedCents, 1)) {
-      throw new InsufficientBalanceError(total, estimatedCents);
+    const planned = total >= 1 ? plan(total) : null;
+    if (!planned || planned.reserveCents > total) {
+      throw new InsufficientBalanceError(total, planned?.reserveCents ?? 1);
     }
 
-    // Deduct from subscription credits first, then prepaid. No overage here:
-    // the balance check above guarantees the reservation is fully covered.
-    const split = splitDeduction(subCredits, prepaidCredits, estimatedCents, false);
+    const split = splitDeduction(subCredits, prepaidCredits, planned.reserveCents, false);
 
     tx.update(userRef, {
       subscriptionCredits: split.subCredits,
@@ -238,6 +170,7 @@ export async function reserveCredits(
     });
 
     return {
+      planned,
       subDeduction: split.subDeduction,
       prepaidDeduction: split.prepaidDeduction,
       creditEpoch,
@@ -251,11 +184,12 @@ export async function reserveCredits(
 
   return {
     uid,
-    reservedCents: estimatedCents,
+    reservedCents: result.subDeduction + result.prepaidDeduction,
     reservedFromSubscription: result.subDeduction,
     reservedFromPrepaid: result.prepaidDeduction,
     creditEpoch: result.creditEpoch,
     balanceAfter: result.balanceAfter,
+    plan: result.planned,
   };
 }
 
@@ -288,9 +222,6 @@ export async function reconcileReservation(
     const currentEpoch: number = data.creditEpoch ?? 0;
     const epochChanged = currentEpoch !== reservation.creditEpoch;
 
-    // Pure bucket math lives in creditMath.ts (see comments there):
-    // refunds go prepaid-first (reverse of deduction order), overages
-    // subscription-first; subscription is skipped if the epoch changed.
     const { subCredits, prepaidCredits, droppedSubscriptionRefund } =
       computeReconciledBalances({
         subCredits: data.subscriptionCredits ?? 0,
@@ -305,9 +236,6 @@ export async function reconcileReservation(
       prepaidCredits: prepaidCredits,
     });
 
-    // Write the final usage audit record.
-    // The effective charge is actualCents plus any subscription refund that
-    // was dropped due to an epoch change (subscription balance reset mid-stream).
     const effectiveCharge = actualCents + droppedSubscriptionRefund;
     const txRef = db.collection(`users/${uid}/creditTransactions`).doc();
     tx.set(txRef, {
@@ -345,8 +273,6 @@ export async function refundReservation(
 ): Promise<void> {
   const { uid, reservedCents } = reservation;
   if (reservedCents <= 0) return;
-  // reservation.reservedFromSubscription and reservation.reservedFromPrepaid
-  // track which buckets the credits were originally deducted from
   const userRef = db.doc(`users/${uid}`);
 
   await db.runTransaction(async (tx) => {
@@ -360,8 +286,6 @@ export async function refundReservation(
     const epochChanged = currentEpoch !== reservation.creditEpoch;
 
     tx.update(userRef, {
-      // Only refund subscription credits if the balance hasn't been
-      // replaced since the reservation was made.
       subscriptionCredits: subCredits + (epochChanged ? 0 : reservation.reservedFromSubscription),
       prepaidCredits: prepaidCredits + reservation.reservedFromPrepaid,
     });
@@ -378,38 +302,29 @@ export class InsufficientBalanceError extends Error {
   }
 }
 
-/**
- * Add credits to a user's balance (for top-ups or subscription renewals).
- */
-export async function addCredits(
-  uid: string,
-  amountCents: number,
-  type: 'subscription_credit' | 'topup' | 'refund' | 'adjustment',
-  description: string,
-  extra?: { stripePaymentIntentId?: string; idempotencyKey?: string }
-): Promise<DeductionResult> {
-  const userRef = db.doc(`users/${uid}`);
+type CreditChange =
+  | { type: 'subscription_credit'; tier: SubscriptionTier }
+  | { type: 'plan_change'; tier: SubscriptionTier }
+  | { type: 'topup'; amountCents: number; stripePaymentIntentId?: string };
 
-  return db.runTransaction(async (tx) => {
-    // If an idempotency key is provided, check atomically inside the
-    // transaction using a dedicated document at a deterministic path.
-    // tx.get() on a specific doc ref is tracked by the transaction, so
-    // concurrent calls will be serialized correctly.
-    if (extra?.idempotencyKey) {
-      const idemRef = db.doc(`users/${uid}/creditIdempotency/${extra.idempotencyKey}`);
-      const idemDoc = await tx.get(idemRef);
-      if (idemDoc.exists) {
-        const doc = await tx.get(userRef);
-        const data = doc.data()!;
-        const subCredits: number = data.subscriptionCredits ?? 0;
-        const prepaidCredits: number = data.prepaidCredits ?? 0;
-        return {
-          subscriptionCredits: subCredits,
-          prepaidCredits: prepaidCredits,
-          total: subCredits + prepaidCredits,
-        };
-      }
-    }
+/**
+ * Apply a Stripe-driven credit change exactly once per idempotency key.
+ * - subscription_credit: replace the subscription balance with the tier allowance.
+ * - plan_change: shift the subscription balance by the allowance difference.
+ * - topup: add to prepaid credits.
+ */
+export async function applyCreditChange(
+  uid: string,
+  change: CreditChange,
+  description: string,
+  idempotencyKey: string
+): Promise<void> {
+  const userRef = db.doc(`users/${uid}`);
+  const idemRef = db.doc(`users/${uid}/creditIdempotency/${idempotencyKey}`);
+
+  await db.runTransaction(async (tx) => {
+    const idemDoc = await tx.get(idemRef);
+    if (idemDoc.exists) return;
 
     const doc = await tx.get(userRef);
     if (!doc.exists) {
@@ -420,16 +335,29 @@ export async function addCredits(
     let subCredits: number = data.subscriptionCredits ?? 0;
     let prepaidCredits: number = data.prepaidCredits ?? 0;
     const updateFields: Record<string, unknown> = {};
+    let amount: number;
 
-    if (type === 'subscription_credit') {
-      // Subscription credits replace (not add to) the existing subscription balance.
-      // Bump the epoch so in-flight reservations don't refund stale credits.
-      subCredits = amountCents;
-      const currentEpoch: number = data.creditEpoch ?? 0;
-      updateFields.creditEpoch = currentEpoch + 1;
+    if (change.type === 'topup') {
+      amount = change.amountCents;
+      prepaidCredits += amount;
     } else {
-      // Top-ups, refunds, adjustments go to prepaid
-      prepaidCredits += amountCents;
+      const newAllowance = TIER_CONFIGS[change.tier].monthlyCredits;
+      if (change.type === 'subscription_credit') {
+        subCredits = newAllowance;
+        amount = newAllowance;
+      } else {
+        const before = subCredits;
+        const oldTier: SubscriptionTier =
+          data.creditTier ?? data.subscriptionTier ?? 'free';
+        subCredits = planChangeSubCredits(
+          subCredits,
+          TIER_CONFIGS[oldTier].monthlyCredits,
+          newAllowance
+        );
+        amount = subCredits - before;
+      }
+      updateFields.creditTier = change.tier;
+      updateFields.creditEpoch = (data.creditEpoch ?? 0) + 1;
     }
 
     tx.update(userRef, {
@@ -442,37 +370,25 @@ export async function addCredits(
     tx.set(txRef, {
       id: txRef.id,
       userId: uid,
-      amount: amountCents,
-      type,
+      amount,
+      type: change.type,
       description,
+      idempotencyKey,
       timestamp: admin.firestore.FieldValue.serverTimestamp(),
       balanceAfter: {
         subscription: subCredits,
         prepaid: prepaidCredits,
         total: subCredits + prepaidCredits,
       },
-      ...(extra?.stripePaymentIntentId && {
-        stripePaymentIntentId: extra.stripePaymentIntentId,
-      }),
-      ...(extra?.idempotencyKey && {
-        idempotencyKey: extra.idempotencyKey,
-      }),
+      ...(change.type === 'topup' &&
+        change.stripePaymentIntentId && {
+          stripePaymentIntentId: change.stripePaymentIntentId,
+        }),
     });
 
-    // Write idempotency marker inside the transaction so concurrent
-    // calls are detected on retry via optimistic concurrency control.
-    if (extra?.idempotencyKey) {
-      const idemRef = db.doc(`users/${uid}/creditIdempotency/${extra.idempotencyKey}`);
-      tx.set(idemRef, {
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        transactionId: txRef.id,
-      });
-    }
-
-    return {
-      subscriptionCredits: subCredits,
-      prepaidCredits: prepaidCredits,
-      total: subCredits + prepaidCredits,
-    };
+    tx.set(idemRef, {
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      transactionId: txRef.id,
+    });
   });
 }

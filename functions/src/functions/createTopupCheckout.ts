@@ -1,4 +1,5 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { redirectOrigin } from '../config/origins.js';
 import { getFirestore } from 'firebase-admin/firestore';
 import {
   getOrCreateCustomer,
@@ -47,11 +48,7 @@ export const createTopupCheckout = onCall(
       request.auth.token.email || ''
     );
 
-    const ALLOWED_ORIGINS = ['https://riverchat.app', 'http://localhost:5173'];
-    const requestOrigin = request.rawRequest.headers.origin;
-    const origin = (requestOrigin && ALLOWED_ORIGINS.includes(requestOrigin))
-      ? requestOrigin
-      : 'https://riverchat.app';
+    const origin = redirectOrigin(request.rawRequest.headers.origin);
     const url = await createTopupSession(
       customerId,
       amount,

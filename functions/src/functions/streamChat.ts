@@ -1,8 +1,14 @@
 import { onRequest, type Request } from 'firebase-functions/v2/https';
 import type { Response } from 'express';
 import { verifyAuth, AuthError } from '../middleware/auth.js';
-import { getModelConfig, calculateCostCents } from '../config/models.js';
+import {
+  getModelConfig,
+  calculateCostCents,
+  planOutputBudget,
+  userCostCentsFromUsd,
+} from '../config/models.js';
 import { tierCanAccessCategory, TIER_CONFIGS } from '../config/tiers.js';
+import { isAllowedOrigin } from '../config/origins.js';
 import {
   getBalance,
   reserveCredits,
@@ -18,10 +24,8 @@ import {
   getGenerationInfo,
   estimateTokenCount,
   OpenRouterError,
+  type GenerationInfo,
 } from '../services/openrouter.js';
-
-// Same explicit origin whitelist as the checkout functions.
-const ALLOWED_ORIGINS = ['https://riverchat.app', 'http://localhost:5173'];
 
 // Request validation limits (generous — a full 200k-token context is ~800k
 // chars, but no legitimate single chat request needs more than this).
@@ -108,7 +112,7 @@ export const streamChat = onRequest(
     // Non-whitelisted origins get no Access-Control-Allow-Origin header,
     // so browsers will block cross-origin reads.
     const origin = req.headers.origin;
-    if (origin && ALLOWED_ORIGINS.includes(origin)) {
+    if (isAllowedOrigin(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
     }
@@ -159,11 +163,68 @@ export const streamChat = onRequest(
   }
 );
 
+interface Charge {
+  promptTokens: number;
+  completionTokens: number;
+  costCents: number;
+}
+
+async function resolveCharge(
+  modelId: string,
+  generationId: string | null,
+  streamUsage: GenerationInfo | null,
+  inputText: string,
+  completionContent: string
+): Promise<Charge> {
+  let usage = streamUsage;
+  if ((!usage || usage.costUsd === null) && generationId) {
+    usage = (await getGenerationInfo(generationId)) ?? usage;
+  }
+  if (usage && usage.costUsd !== null) {
+    return {
+      promptTokens: usage.promptTokens,
+      completionTokens: usage.completionTokens,
+      costCents: userCostCentsFromUsd(usage.costUsd),
+    };
+  }
+  const promptTokens = usage?.promptTokens ?? estimateTokenCount(inputText);
+  const completionTokens =
+    usage?.completionTokens ?? estimateTokenCount(completionContent);
+  return {
+    promptTokens,
+    completionTokens,
+    costCents: calculateCostCents(modelId, promptTokens, completionTokens).userCostCents,
+  };
+}
+
+function parseStreamUsage(usage: unknown): GenerationInfo | null {
+  if (!usage || typeof usage !== 'object') return null;
+  const u = usage as { prompt_tokens?: unknown; completion_tokens?: unknown; cost?: unknown };
+  if (typeof u.prompt_tokens !== 'number' || typeof u.completion_tokens !== 'number') {
+    return null;
+  }
+  return {
+    promptTokens: u.prompt_tokens,
+    completionTokens: u.completion_tokens,
+    costUsd: typeof u.cost === 'number' && u.cost >= 0 ? u.cost : null,
+  };
+}
+
 async function handleStreamRequest(
   req: Request,
   res: Response,
   uid: string
 ): Promise<void> {
+  const upstreamAbort = new AbortController();
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let clientDisconnected = false;
+  res.on('close', () => {
+    if (res.writableEnded) return;
+    clientDisconnected = true;
+    upstreamAbort.abort();
+    reader?.cancel().catch(() => {});
+  });
+
   // 3. Parse and validate request
   const { model: modelId, messages: rawMessages, webSearch } = req.body ?? {};
   if (typeof modelId !== 'string' || modelId.length === 0) {
@@ -181,8 +242,6 @@ async function handleStreamRequest(
     return;
   }
 
-  // Validate and sanitize each message to prevent token estimation bypass
-  // and arbitrary field injection into OpenRouter
   const VALID_ROLES = ['system', 'user', 'assistant'] as const;
   type ValidRole = (typeof VALID_ROLES)[number];
   const validRoleSet = new Set<string>(VALID_ROLES);
@@ -246,29 +305,42 @@ async function handleStreamRequest(
     return;
   }
 
-  // 7. Reserve credits atomically (prevents concurrent request abuse)
-  const inputText = messages.map((m: { content: string }) => m.content).join(' ');
+  // 7. Reserve prompt + max_tokens cost atomically, sized to the balance
+  const inputText = messages.map((m) => m.content).join(' ');
   const estimatedInputTokens = estimateTokenCount(inputText);
-  const estimatedOutputTokens = 2000; // generous estimate to reduce under-reservation
-  const { userCostCents: estimatedCost } = calculateCostCents(
-    modelId,
-    estimatedInputTokens,
-    estimatedOutputTokens
-  );
 
-  let reservation: CreditReservation;
+  let reservation: CreditReservation & { plan: { maxTokens: number } };
   try {
-    reservation = await reserveCredits(uid, Math.max(estimatedCost, 1));
+    reservation = await reserveCredits(uid, (available) =>
+      planOutputBudget(modelId, estimatedInputTokens, available)
+    );
   } catch (err) {
     if (err instanceof InsufficientBalanceError) {
+      const promptCost =
+        planOutputBudget(modelId, estimatedInputTokens, Number.MAX_SAFE_INTEGER)
+          ?.promptCostCents ?? err.required;
       res.status(402).json({
-        error: 'Insufficient credits. Please top up or upgrade your plan.',
+        error: 'Insufficient credits for this request. Please top up or upgrade your plan.',
         balance: err.balance,
-        estimatedCost,
+        estimatedCost: promptCost,
       });
       return;
     }
     throw err;
+  }
+
+  const refund = () =>
+    refundReservation(reservation).catch((refundErr) =>
+      logCreditReconcileFailure(
+        'refund',
+        { uid, modelId, reservation, amountCents: null },
+        refundErr
+      )
+    );
+
+  if (clientDisconnected) {
+    await refund();
+    return;
   }
 
   // 8. Set SSE headers and begin streaming
@@ -279,25 +351,8 @@ async function handleStreamRequest(
 
   let generationId: string | null = null;
   let completionContent = '';
+  let streamUsage: GenerationInfo | null = null;
 
-  // Cancel the upstream OpenRouter stream when the client disconnects so we
-  // stop paying for tokens nobody receives. Cancelling the reader resolves
-  // the pending read, so the loop exits and credit reconciliation below
-  // still runs with whatever usage was received up to that point.
-  const upstreamAbort = new AbortController();
-  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-  let clientDisconnected = false;
-  res.on('close', () => {
-    if (res.writableEnded) return; // normal completion
-    clientDisconnected = true;
-    upstreamAbort.abort();
-    reader?.cancel().catch(() => {
-      // Reader may already be closed — nothing to do.
-    });
-  });
-
-  // Write to the client only if the socket is still open; a write on a
-  // closed socket must never bypass the refund/reconcile paths below.
   const safeWrite = (data: string): void => {
     if (clientDisconnected || res.writableEnded) return;
     try {
@@ -313,18 +368,13 @@ async function handleStreamRequest(
       model: modelId,
       messages,
       webSearch: !!webSearch,
+      maxTokens: reservation.plan.maxTokens,
       signal: upstreamAbort.signal,
     });
 
     reader = openRouterResponse.body?.getReader() ?? null;
     if (!reader) {
-      await refundReservation(reservation).catch((refundErr) =>
-        logCreditReconcileFailure(
-          'refund',
-          { uid, modelId, reservation, amountCents: null },
-          refundErr
-        )
-      );
+      await refund();
       safeWrite(`data: ${JSON.stringify({ error: 'No response body from OpenRouter' })}\n\n`);
       res.end();
       return;
@@ -340,10 +390,8 @@ async function handleStreamRequest(
       const chunk = decoder.decode(value, { stream: true });
       buffer += chunk;
 
-      // Forward the raw chunk to the client
       safeWrite(chunk);
 
-      // Parse for generation ID and content tracking
       const lines = buffer.split('\n');
       buffer = lines.pop() || '';
 
@@ -351,15 +399,17 @@ async function handleStreamRequest(
         if (line.startsWith('data: ') && line.slice(6) !== '[DONE]') {
           try {
             const parsed = JSON.parse(line.slice(6));
-            // Track generation ID
             if (parsed.id && !generationId) {
               generationId = parsed.id;
             }
-            // Track completion content for token estimation fallback
-            const delta = parsed.choices?.[0]?.delta?.content;
-            if (delta) {
-              completionContent += delta;
+            const delta = parsed.choices?.[0]?.delta;
+            if (typeof delta?.content === 'string') {
+              completionContent += delta.content;
             }
+            if (typeof delta?.reasoning === 'string') {
+              completionContent += delta.reasoning;
+            }
+            streamUsage = parseStreamUsage(parsed.usage) ?? streamUsage;
           } catch {
             // Ignore parse errors
           }
@@ -367,36 +417,29 @@ async function handleStreamRequest(
       }
     }
   } catch (err) {
-    if (completionContent.length > 0) {
-      // Partial stream: charge for tokens already delivered to the client
-      const partialPromptTokens = estimateTokenCount(inputText);
-      const partialCompletionTokens = estimateTokenCount(completionContent);
-      const { userCostCents: partialCost } = calculateCostCents(
+    if (completionContent.length > 0 || streamUsage || (generationId && clientDisconnected)) {
+      const charge = await resolveCharge(
         modelId,
-        partialPromptTokens,
-        partialCompletionTokens
+        generationId,
+        streamUsage,
+        inputText,
+        completionContent
       );
-      await reconcileReservation(reservation, partialCost, {
+      await reconcileReservation(reservation, charge.costCents, {
         modelId,
-        promptTokens: partialPromptTokens,
-        completionTokens: partialCompletionTokens,
+        promptTokens: charge.promptTokens,
+        completionTokens: charge.completionTokens,
       }).catch((reconcileErr) =>
         logCreditReconcileFailure(
           'partial-reconcile',
-          { uid, modelId, reservation, amountCents: partialCost },
+          { uid, modelId, reservation, amountCents: charge.costCents },
           reconcileErr
         )
       );
     } else {
-      // No tokens delivered: full refund is appropriate
-      await refundReservation(reservation).catch((refundErr) =>
-        logCreditReconcileFailure(
-          'refund',
-          { uid, modelId, reservation, amountCents: null },
-          refundErr
-        )
-      );
+      await refund();
     }
+    if (clientDisconnected) return;
     console.error('Stream error:', err);
     let userErrorMessage = `${modelConfig.displayName} did not return a response. Please try again.`;
     if (err instanceof OpenRouterError) {
@@ -408,33 +451,11 @@ async function handleStreamRequest(
   }
 
   // 9. Calculate actual cost
-  let promptTokens: number;
-  let completionTokens: number;
-
-  if (generationId) {
-    // Try to get exact token counts from OpenRouter
-    const genInfo = await getGenerationInfo(generationId);
-    if (genInfo) {
-      promptTokens = genInfo.promptTokens;
-      completionTokens = genInfo.completionTokens;
-    } else {
-      // Fallback to estimation
-      promptTokens = estimateTokenCount(inputText);
-      completionTokens = estimateTokenCount(completionContent);
-    }
-  } else {
-    promptTokens = estimateTokenCount(inputText);
-    completionTokens = estimateTokenCount(completionContent);
-  }
-
-  const { userCostCents } = calculateCostCents(
-    modelId,
-    promptTokens,
-    completionTokens
-  );
+  const { promptTokens, completionTokens, costCents: userCostCents } =
+    await resolveCharge(modelId, generationId, streamUsage, inputText, completionContent);
 
   // 10. Reconcile reservation with actual cost
-  let deductionResult;
+  let deductionResult: DeductionResult | null;
   try {
     deductionResult = await reconcileReservation(reservation, userCostCents, {
       modelId,
@@ -447,9 +468,6 @@ async function handleStreamRequest(
       { uid, modelId, reservation, amountCents: userCostCents },
       err
     );
-    // Don't fail the response — the user already got their answer.
-    // Log for manual reconciliation. Leave deductionResult undefined so
-    // the client knows to refresh balance from the server.
     deductionResult = null;
   }
 
@@ -463,7 +481,7 @@ async function handleStreamRequest(
     );
   }
 
-  // 12. Send final usage event (strip undefined fields before serializing)
+  // 12. Send final usage event
   const usageEvent: UsageEvent = {
     type: 'usage',
     cost: userCostCents,

@@ -55,14 +55,15 @@ interface StreamOptions {
   model: string;
   messages: ChatMessage[];
   webSearch: boolean;
+  maxTokens: number;
   /** Optional abort signal to cancel the upstream request (e.g. client disconnect) */
   signal?: AbortSignal;
 }
 
-interface GenerationInfo {
+export interface GenerationInfo {
   promptTokens: number;
   completionTokens: number;
-  totalTokens: number;
+  costUsd: number | null;
 }
 
 /**
@@ -81,6 +82,8 @@ export async function streamFromOpenRouter(
     model: options.model,
     messages: options.messages,
     stream: true,
+    max_tokens: options.maxTokens,
+    usage: { include: true },
   };
 
   if (options.webSearch) {
@@ -125,7 +128,7 @@ export async function getGenerationInfo(
 
     try {
       const response = await fetch(
-        `${OPENROUTER_GENERATION_URL}?id=${generationId}`,
+        `${OPENROUTER_GENERATION_URL}?id=${encodeURIComponent(generationId)}`,
         {
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -139,11 +142,17 @@ export async function getGenerationInfo(
         data?: {
           tokens_prompt?: number;
           tokens_completion?: number;
+          native_tokens_prompt?: number;
+          native_tokens_completion?: number;
+          total_cost?: number;
         };
       };
 
-      const promptTokens = data.data?.tokens_prompt ?? 0;
-      const completionTokens = data.data?.tokens_completion ?? 0;
+      const promptTokens =
+        data.data?.native_tokens_prompt ?? data.data?.tokens_prompt ?? 0;
+      const completionTokens =
+        data.data?.native_tokens_completion ?? data.data?.tokens_completion ?? 0;
+      const totalCost = data.data?.total_cost;
 
       // If both are 0, data may not be ready yet — retry
       if (promptTokens === 0 && completionTokens === 0) continue;
@@ -151,7 +160,7 @@ export async function getGenerationInfo(
       return {
         promptTokens,
         completionTokens,
-        totalTokens: promptTokens + completionTokens,
+        costUsd: typeof totalCost === 'number' && totalCost >= 0 ? totalCost : null,
       };
     } catch {
       continue;
@@ -162,9 +171,16 @@ export async function getGenerationInfo(
 }
 
 /**
- * Rough token count estimation from text (fallback when generation API unavailable).
- * Approximately 1 token per 4 characters for English text.
+ * Rough token count estimate (fallback when no usage data is available):
+ * about 4 ASCII characters per token, and 1 token per non-ASCII character
+ * so CJK and other scripts are not underestimated.
  */
 export function estimateTokenCount(text: string): number {
-  return Math.ceil(text.length / 4);
+  let ascii = 0;
+  let other = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) < 0x80) ascii++;
+    else other++;
+  }
+  return Math.ceil(ascii / 4) + other;
 }

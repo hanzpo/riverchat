@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { splitDeduction, computeReconciledBalances } from './creditMath.js';
+import {
+  splitDeduction,
+  computeReconciledBalances,
+  planChangeSubCredits,
+} from './creditMath.js';
 
 describe('splitDeduction', () => {
   it('deducts from subscription credits first', () => {
@@ -188,5 +192,71 @@ describe('computeReconciledBalances', () => {
       const after = r.subCredits + r.prepaidCredits;
       expect(after - before).toBe(Math.abs(input.diff) - r.droppedSubscriptionRefund);
     }
+  });
+});
+
+describe('negative balances', () => {
+  it('does not clear prepaid debt when reserving from subscription credits', () => {
+    const r = splitDeduction(300, -100, 150, false);
+    expect(r).toEqual({
+      subDeduction: 150,
+      prepaidDeduction: 0,
+      subCredits: 150,
+      prepaidCredits: -100,
+      overage: 0,
+    });
+  });
+
+  it('keeps the total exact across reserve and refund with prepaid debt', () => {
+    const before = 300 - 100;
+    const reserve = splitDeduction(300, -100, 150, false);
+    const reconciled = computeReconciledBalances({
+      subCredits: reserve.subCredits,
+      prepaidCredits: reserve.prepaidCredits,
+      diff: 50 - 150,
+      reservedFromPrepaid: reserve.prepaidDeduction,
+      epochChanged: false,
+    });
+    expect(reconciled.subCredits + reconciled.prepaidCredits).toBe(before - 50);
+    expect(reconciled.prepaidCredits).toBe(-100);
+  });
+
+  it('keeps the total exact when actual cost equals the reservation', () => {
+    const reserve = splitDeduction(300, -100, 150, false);
+    const reconciled = computeReconciledBalances({
+      subCredits: reserve.subCredits,
+      prepaidCredits: reserve.prepaidCredits,
+      diff: 0,
+      reservedFromPrepaid: reserve.prepaidDeduction,
+      epochChanged: false,
+    });
+    expect(reconciled.subCredits + reconciled.prepaidCredits).toBe(50);
+  });
+
+  it('charges overage to prepaid when subscription credits are negative', () => {
+    const r = computeReconciledBalances({
+      subCredits: -10,
+      prepaidCredits: 50,
+      diff: 20,
+      reservedFromPrepaid: 0,
+      epochChanged: false,
+    });
+    expect(r.subCredits).toBe(-10);
+    expect(r.prepaidCredits).toBe(30);
+  });
+});
+
+describe('planChangeSubCredits', () => {
+  it('adds the allowance difference on upgrade', () => {
+    expect(planChangeSubCredits(1500, 2000, 12000)).toBe(11500);
+  });
+
+  it('removes the allowance difference on downgrade', () => {
+    expect(planChangeSubCredits(11000, 12000, 2000)).toBe(1000);
+  });
+
+  it('never goes below zero or above the new allowance', () => {
+    expect(planChangeSubCredits(500, 12000, 2000)).toBe(0);
+    expect(planChangeSubCredits(5000, 2000, 2000)).toBe(2000);
   });
 });

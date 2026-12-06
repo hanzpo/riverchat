@@ -66,14 +66,6 @@
   stroke-linecap: round;
 }
 
-.graph-canvas .react-flow__attribution {
-  background: transparent;
-}
-
-.graph-canvas .react-flow__attribution a {
-  color: var(--color-text-tertiary);
-}
-
 .selection-rectangle {
   position: absolute;
   border: 1px solid var(--color-primary);

@@ -25,12 +25,29 @@ interface SettingsPageProps {
   onLogout?: () => void;
 }
 
-type TabId = 'plan' | 'models' | 'account';
+type TabId = 'plan' | 'models' | 'account' | 'credits';
 
 const TABS: Array<{ id: TabId; name: string }> = [
   { id: 'plan', name: 'Plan and usage' },
   { id: 'models', name: 'Models' },
   { id: 'account', name: 'Account' },
+  { id: 'credits', name: 'Open source' },
+];
+
+const CREDITS: Array<{ name: string; url: string; license: string }> = [
+  { name: 'React Flow', url: 'https://reactflow.dev', license: 'MIT' },
+  { name: 'React', url: 'https://react.dev', license: 'MIT' },
+  { name: 'Zustand', url: 'https://github.com/pmndrs/zustand', license: 'MIT' },
+  { name: 'Immer', url: 'https://immerjs.github.io/immer', license: 'MIT' },
+  { name: 'Phosphor Icons', url: 'https://phosphoricons.com', license: 'MIT' },
+  { name: 'Marked', url: 'https://marked.js.org', license: 'MIT' },
+  {
+    name: 'DOMPurify',
+    url: 'https://github.com/cure53/DOMPurify',
+    license: 'MPL-2.0 or Apache-2.0',
+  },
+  { name: 'Tailwind CSS', url: 'https://tailwindcss.com', license: 'MIT' },
+  { name: 'Firebase', url: 'https://firebase.google.com', license: 'Apache-2.0' },
 ];
 
 const PLANS: Array<{ id: SubscriptionTier; name: string; price: string; features: string[] }> = [
@@ -505,6 +522,27 @@ export default function SettingsPage({
                 </p>
               </div>
             )}
+          </div>
+        )}
+
+        {activeTab === 'credits' && (
+          <div className="max-w-2xl px-10 py-8">
+            <h2 className="sp-section-title mb-4">Open source</h2>
+            <div className="card-material">
+              {CREDITS.map((credit) => (
+                <div key={credit.name} className="sp-account-row">
+                  <a
+                    className="sp-credit-link"
+                    href={credit.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {credit.name}
+                  </a>
+                  <span style={{ color: 'var(--color-text-tertiary)' }}>{credit.license}</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </main>

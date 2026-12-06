@@ -465,7 +465,7 @@ function GraphCanvasInner() {
         deleteKeyCode={null}
         panOnDrag={PAN_BUTTONS}
         nodesConnectable={false}
-        attributionPosition="bottom-center"
+        proOptions={{ hideAttribution: true }}
         onNodeClick={(_e, node) => useRiverStore.getState().selectNode(node.id)}
         onNodeDoubleClick={(_e, node) => viewMessage(node.id)}
         onNodeContextMenu={onNodeContextMenu}

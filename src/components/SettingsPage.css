@@ -51,3 +51,12 @@
 .sp-account-row + .sp-account-row {
   border-top: 1px solid var(--color-border);
 }
+
+.sp-credit-link {
+  color: var(--color-text-primary);
+  text-decoration: none;
+}
+
+.sp-credit-link:hover {
+  text-decoration: underline;
+}

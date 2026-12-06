@@ -30,7 +30,6 @@ export function useAuthLifecycle(deps: AuthLifecycleDeps) {
   function restoreCachedUser() {
     const cachedAuth = AuthService.getCachedAuthState();
     if (cachedAuth) {
-      console.log('[App] Found cached auth state, using optimistically');
       // Set optimistic user state (will be confirmed by Firebase Auth)
       currentUser.value = {
         uid: cachedAuth.uid,
@@ -68,27 +67,12 @@ export function useAuthLifecycle(deps: AuthLifecycleDeps) {
       currentUser.value = user;
 
       if (user) {
-        console.log('User authenticated:', user.email || '(anonymous)');
-
-        // Reinitialize if user state meaningfully changed:
-        // - First real login (not first auth check)
-        // - Anonymous user just linked their Google account
         if (!isFirstAuthCheck && (!wasLoggedIn || (wasAnonymous && !user.isAnonymous))) {
-          // Clear chat selection on login to avoid stale models
           deps.clearSelectedModels();
-
-          // User just logged in or linked account - reload data from Firestore with force refresh
           await deps.initialize(true);
-        } else {
-          console.log('[App] User already initialized, skipping re-initialization');
         }
-      } else {
-        console.log('User signed out - using localStorage');
-        // User is signed out - will use localStorage fallback
-        if (wasLoggedIn) {
-          // User just logged out, reinitialize with local data
-          await deps.initialize();
-        }
+      } else if (wasLoggedIn) {
+        await deps.initialize();
       }
 
       isFirstAuthCheck = false;

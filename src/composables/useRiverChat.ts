@@ -1,5 +1,4 @@
 import { ref, computed, watch } from 'vue';
-import { v4 as uuidv4 } from 'uuid';
 import type { River, MessageNode, LLMModel, Settings } from '../types';
 import { DEFAULT_MODEL_ID } from '../types';
 import { FirestoreStorageService, defaultSettings } from '../services/firestore-storage';
@@ -108,7 +107,7 @@ export function useRiverChat() {
   async function createRiver(name: string): Promise<River> {
     const now = new Date().toISOString();
     const river: River = {
-      id: uuidv4(),
+      id: crypto.randomUUID(),
       name,
       createdAt: now,
       lastModified: now,
@@ -215,7 +214,7 @@ export function useRiverChat() {
 
     const created: MessageNode = {
       ...node,
-      id: uuidv4(),
+      id: crypto.randomUUID(),
       timestamp: Date.now(),
       position: positionForNewNode(node.parentId),
     };

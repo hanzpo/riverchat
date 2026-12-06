@@ -81,7 +81,6 @@ export function initPostHog() {
       // Setup global error tracking (idempotent)
       registerErrorListeners();
 
-      console.log('PostHog initialized successfully');
     },
   });
 
@@ -105,14 +104,12 @@ export function usePostHog() {
       }
 
       posthog.identify(userId, properties);
-      console.log('[PostHog] User identified:', userId);
     },
 
     // Reset user on logout
     reset: () => {
       if (!isInitialized) return;
       posthog.reset();
-      console.log('[PostHog] User session reset');
     },
 
     // Capture custom events

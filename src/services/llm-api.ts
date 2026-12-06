@@ -9,10 +9,9 @@ interface ChatMessage {
 
 const STREAM_CHAT_URL = import.meta.env.VITE_STREAM_CHAT_URL || '';
 
-// Resilience settings for the streaming request
-const MAX_FETCH_ATTEMPTS = 3; // initial attempt + up to 2 retries
-const RETRY_BASE_DELAY_MS = 500; // exponential backoff: 500ms, 1000ms
-const REQUEST_TIMEOUT_MS = 120_000; // overall deadline for the full streamed response
+const MAX_FETCH_ATTEMPTS = 3;
+const RETRY_BASE_DELAY_MS = 500;
+const IDLE_TIMEOUT_MS = 90_000;
 
 export class LLMAPIService {
   private static buildContext(
@@ -186,7 +185,6 @@ export class LLMAPIService {
     onError: (error: string) => void,
     signal?: AbortSignal
   ): Promise<void> {
-    // Combine the caller's abort signal with an overall request timeout
     const controller = new AbortController();
     const abortUpstream = () => controller.abort();
     if (signal) {
@@ -194,13 +192,17 @@ export class LLMAPIService {
       else signal.addEventListener('abort', abortUpstream, { once: true });
     }
     let timedOut = false;
-    const timeoutId = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, REQUEST_TIMEOUT_MS);
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const resetIdleTimer = () => {
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, IDLE_TIMEOUT_MS);
+    };
+    resetIdleTimer();
 
     try {
-      // Get Firebase Auth ID token
       const user = auth.currentUser;
       if (!user) {
         onError('Not authenticated. Please sign in.');
@@ -214,10 +216,6 @@ export class LLMAPIService {
         );
         return;
       }
-
-      console.log(
-        `[LLM] Streaming via proxy: ${model.id}${webSearchEnabled ? ' with web search' : ''}`
-      );
 
       const response = await this.fetchWithRetry(
         STREAM_CHAT_URL,
@@ -281,6 +279,7 @@ export class LLMAPIService {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        resetIdleTimer();
 
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
@@ -331,10 +330,10 @@ export class LLMAPIService {
           captureException(new Error('Request timed out'), {
             context: 'proxy_streaming',
             model: model.id,
-            timeout_ms: REQUEST_TIMEOUT_MS,
+            timeout_ms: IDLE_TIMEOUT_MS,
             web_search_enabled: webSearchEnabled,
           });
-          onError('The request timed out. Please try again.');
+          onError('The model stopped responding. Please try again.');
         }
         // Silently ignore aborted requests — the caller cancelled intentionally
         return;
@@ -344,7 +343,8 @@ export class LLMAPIService {
       // which is meaningless to users — translate it.
       let errorMessage = 'Streaming error';
       if (error instanceof TypeError) {
-        errorMessage = 'Network error while contacting the chat service. Check your connection and try again.';
+        errorMessage =
+          'Network error while contacting the chat service. Check your connection and try again.';
       } else if (error instanceof Error) {
         errorMessage = error.message;
       }

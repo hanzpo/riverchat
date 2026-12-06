@@ -114,6 +114,7 @@ export interface VueFlowEdge {
   id: string;
   source: string;
   target: string;
+  type?: string;
   animated?: boolean;
   style?: Record<string, string>;
 }

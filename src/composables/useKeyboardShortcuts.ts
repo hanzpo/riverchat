@@ -20,7 +20,7 @@ export interface KeyboardShortcutsOptions {
   clearPendingMessage: () => void;
   createRootNode: () => void;
   branchFrom: (nodeId: string) => void;
-  regenerate: (parentNodeId: string) => void;
+  regenerate: (aiNodeId: string) => void;
   editResubmit: (nodeId: string) => void;
   copyMessage: (content: string) => void;
   deleteBranch: (nodeId: string) => void;
@@ -199,14 +199,13 @@ export function useKeyboardShortcuts(opts: KeyboardShortcutsOptions) {
         if ((e.ctrlKey || e.metaKey) && e.key === 'b') {
           e.preventDefault();
           opts.branchFrom(selectedNodeId.value);
-          opts.showToast('Branch from this node by sending a new message', 'info');
         }
 
         // Ctrl/Cmd + G: Regenerate AI response
         if ((e.ctrlKey || e.metaKey) && e.key === 'g') {
           e.preventDefault();
           if (currentNode?.type === 'ai' && currentNode.parentId) {
-            opts.regenerate(currentNode.parentId);
+            opts.regenerate(currentNode.id);
           } else {
             opts.showToast('Can only regenerate AI responses', 'error');
           }

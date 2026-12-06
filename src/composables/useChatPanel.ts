@@ -4,11 +4,6 @@ import { resolveModelIds, DEFAULT_MODEL_ID } from '../types';
 import { useSubscription } from './useSubscription';
 import type { User as FirebaseUser } from 'firebase/auth';
 
-/**
- * Minimal user shape the chat UI needs. A real Firebase `User` satisfies
- * this structurally; the optimistic cached-auth state in App.vue provides
- * only these fields (without `isAnonymous`).
- */
 export type ChatPanelUser = Pick<FirebaseUser, 'uid' | 'email' | 'displayName'> &
   Partial<Pick<FirebaseUser, 'isAnonymous'>>;
 
@@ -56,7 +51,6 @@ export function useChatPanel(
   const textareaRef = ref<HTMLTextAreaElement | null>(null);
   const webSearchEnabled = ref(false);
 
-  // Web search upgrade popover state
   const webSearchUpgrade = ref({
     visible: false,
     position: { top: 0, left: 0 },
@@ -68,7 +62,6 @@ export function useChatPanel(
     return !!getProps().currentUser && subscription.webSearchEnabled.value;
   });
 
-  // Text selection and highlight popover state
   const highlightPopover = ref({
     visible: false,
     position: { x: 0, y: 0 },
@@ -76,7 +69,6 @@ export function useChatPanel(
     sourceNodeId: '',
   });
 
-  // Branch context state
   const branchContext = ref({
     text: '',
     sourceNodeId: '',
@@ -87,7 +79,6 @@ export function useChatPanel(
   let isSyncingFromParent = false;
   let mountListenerTimeout: ReturnType<typeof setTimeout> | null = null;
 
-  // Initialize from settings
   watch(
     () => getProps().settings?.selectedModelIds,
     (ids) => {
@@ -111,7 +102,6 @@ export function useChatPanel(
     { immediate: true }
   );
 
-  // Set default model when available models load
   watch(
     () => subscription.availableModels.value,
     (models) => {
@@ -126,7 +116,6 @@ export function useChatPanel(
     }
   );
 
-  // Sync model changes back to parent
   watch(
     selectedModelIds,
     (ids) => {
@@ -137,7 +126,6 @@ export function useChatPanel(
     { deep: true }
   );
 
-  // Disable web search if conditions no longer met
   watch(canEnableWebSearch, (canEnable) => {
     if (!canEnable && webSearchEnabled.value) {
       webSearchEnabled.value = false;
@@ -196,7 +184,6 @@ export function useChatPanel(
     return props.path.find((msg) => msg.id === props.selectedNodeId && msg.type === 'user') || null;
   });
 
-  // Clear branch context when switching nodes
   watch(
     () => getProps().selectedNodeId,
     () => {
@@ -205,17 +192,31 @@ export function useChatPanel(
     }
   );
 
-  // Scroll to bottom when path changes
+  let stickToBottom = true;
+  let lastPathTailId: string | undefined;
+
+  function onMessagesScroll() {
+    const el = messagesContainer.value;
+    if (!el) return;
+    stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  }
+
+  watch(messagesContainer, (el, oldEl) => {
+    oldEl?.removeEventListener('scroll', onMessagesScroll);
+    el?.addEventListener('scroll', onMessagesScroll, { passive: true });
+  });
+
   watch(
     () => getProps().path,
-    async () => {
-      await nextTick();
+    (path) => {
+      const tailId = path[path.length - 1]?.id;
+      const tailChanged = tailId !== lastPathTailId;
+      lastPathTailId = tailId;
+      if (!tailChanged && !stickToBottom) return;
       requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          if (messagesContainer.value) {
-            messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight;
-          }
-        });
+        const el = messagesContainer.value;
+        if (el) el.scrollTop = el.scrollHeight;
+        stickToBottom = true;
       });
     },
     { immediate: true, deep: true, flush: 'post' }
@@ -361,7 +362,6 @@ export function useChatPanel(
   });
 
   return {
-    // State
     inputText,
     selectedModelIds,
     messagesContainer,
@@ -372,12 +372,10 @@ export function useChatPanel(
     branchContext,
     subscription,
 
-    // Computed
     canEnableWebSearch,
     canSend,
     selectedUserMessage,
 
-    // Methods
     handleWebSearchClick,
     handleModelSelect,
     addModelSlot,

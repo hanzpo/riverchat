@@ -132,8 +132,7 @@ export default function ChatHistory({ layout = 'panel', onClose, onPopOut }: Pro
   const canEnableWebSearch = !!currentUser && webSearchAllowed(tier);
   const webSearchOn = webSearchEnabled && canEnableWebSearch;
 
-  const canSend =
-    isNewRootMode || path.length === 0 || path[path.length - 1]?.type === 'ai';
+  const canSend = isNewRootMode || path.length === 0 || path[path.length - 1]?.type === 'ai';
 
   const selectedUserMessage =
     selectedNodeId && path.length > 0
@@ -171,7 +170,11 @@ export default function ChatHistory({ layout = 'panel', onClose, onPopOut }: Pro
     if (!(isNewRootMode || (canSend && path.length > 0))) return;
     const frame = requestAnimationFrame(() => {
       const selection = window.getSelection();
-      if (selection && !selection.isCollapsed && messagesRef.current?.contains(selection.anchorNode))
+      if (
+        selection &&
+        !selection.isCollapsed &&
+        messagesRef.current?.contains(selection.anchorNode)
+      )
         return;
       textareaRef.current?.focus();
     });

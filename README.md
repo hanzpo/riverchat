@@ -12,7 +12,6 @@ A non-linear chat application that visualizes AI conversations as branching grap
 - **Streaming** -- real-time token streaming for all models
 - **Web search** -- optionally ground responses with web results
 - **Auth and billing** -- Firebase Auth, Stripe subscriptions, and a credit system
-- **Dark/light themes** -- glassmorphism UI with theme switching
 
 ## Tech Stack
 
@@ -31,7 +30,7 @@ A non-linear chat application that visualizes AI conversations as branching grap
 
 ### Prerequisites
 
-- Node.js 18+
+- Node.js 22+
 - A Firebase project
 - Stripe account (for billing features)
 

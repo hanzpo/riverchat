@@ -1,5 +1,4 @@
 export { streamChat } from './functions/streamChat.js';
-export { getModels } from './functions/getModels.js';
 export { getBalance } from './functions/getBalance.js';
 export { createCheckout } from './functions/createCheckout.js';
 export { createTopupCheckout } from './functions/createTopupCheckout.js';

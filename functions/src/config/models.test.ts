@@ -8,6 +8,7 @@ import {
   userCostCentsFromUsd,
   OUTPUT_TOKEN_CAP,
   MIN_OUTPUT_TOKENS,
+  DEFAULT_MODEL_ID,
 } from './models.js';
 import { MARKUP_MULTIPLIER } from './tiers.js';
 
@@ -53,7 +54,7 @@ describe('MODEL_CATALOG', () => {
 
 describe('getModelConfig', () => {
   it('finds a known model', () => {
-    const model = getModelConfig('anthropic/claude-sonnet-5');
+    const model = getModelConfig('anthropic/claude-sonnet-5.5');
     expect(model).toBeDefined();
     expect(model!.provider).toBe('Anthropic');
   });
@@ -93,7 +94,7 @@ describe('calculateCostCents', () => {
 
   it('costs zero for zero tokens', () => {
     const { ourCostCents, userCostCents } = calculateCostCents(
-      'anthropic/claude-sonnet-5',
+      'anthropic/claude-sonnet-5.5',
       0,
       0
     );
@@ -103,7 +104,7 @@ describe('calculateCostCents', () => {
 
   it('rounds any non-zero usage up to at least 1 cent', () => {
     const { ourCostCents, userCostCents } = calculateCostCents(
-      'deepseek/deepseek-v4-flash-0731', // cheapest model
+      DEFAULT_MODEL_ID,
       1,
       0
     );
@@ -111,11 +112,11 @@ describe('calculateCostCents', () => {
     expect(userCostCents).toBe(1);
   });
 
-  it('computes exact known values (claude-sonnet-5, 1k prompt + 2k completion)', () => {
+  it('computes exact known values (claude-sonnet-5.5, 1k prompt + 2k completion)', () => {
     // our: 1000 * $2/M + 2000 * $10/M = $0.022 -> ceil(2.2c) = 3c
     // user: 1000 * $3/M + 2000 * $15/M = $0.033 -> ceil(3.3c) = 4c
     const { ourCostCents, userCostCents } = calculateCostCents(
-      'anthropic/claude-sonnet-5',
+      'anthropic/claude-sonnet-5.5',
       1000,
       2000
     );
@@ -124,15 +125,14 @@ describe('calculateCostCents', () => {
   });
 
   it('computes exact integer-cent values without float drift (1M tokens)', () => {
-    // 1M prompt tokens of amazon/nova-2-lite-v1 (or $0.33/M, user $0.495/M):
-    // our = 33c, user = 49.5c -> ceil 50c.
+    // 1M prompt tokens of Mistral Large 4 ($0.70/M, user $1.05/M, and 0.7 * 1.5 is 1.0499... in floats)
     const { ourCostCents, userCostCents } = calculateCostCents(
-      'amazon/nova-2-lite-v1',
+      'mistralai/mistral-large-4-0',
       1_000_000,
       0
     );
-    expect(ourCostCents).toBe(33);
-    expect(userCostCents).toBe(50);
+    expect(ourCostCents).toBe(70);
+    expect(userCostCents).toBe(105);
   });
 
   it('always charges the user at least our cost', () => {
@@ -147,11 +147,11 @@ describe('calculateCostCents', () => {
   });
 
   it('is deterministic and monotonic in token counts', () => {
-    const a = calculateCostCents('openai/gpt-5.6-sol', 50_000, 10_000);
-    const b = calculateCostCents('openai/gpt-5.6-sol', 50_000, 10_000);
+    const a = calculateCostCents('openai/gpt-6.2-sol', 50_000, 10_000);
+    const b = calculateCostCents('openai/gpt-6.2-sol', 50_000, 10_000);
     expect(a).toEqual(b);
 
-    const more = calculateCostCents('openai/gpt-5.6-sol', 50_001, 10_000);
+    const more = calculateCostCents('openai/gpt-6.2-sol', 50_001, 10_000);
     expect(more.userCostCents).toBeGreaterThanOrEqual(a.userCostCents);
   });
 });
@@ -169,14 +169,14 @@ describe('userCostCentsFromUsd', () => {
   });
 
   it('matches token math for the same usage', () => {
-    // claude-sonnet-5: 1000 * $2/M + 2000 * $10/M = $0.022
-    const fromTokens = calculateCostCents('anthropic/claude-sonnet-5', 1000, 2000);
+    // claude-sonnet-5.5: 1000 * $2/M + 2000 * $10/M = $0.022
+    const fromTokens = calculateCostCents('anthropic/claude-sonnet-5.5', 1000, 2000);
     expect(userCostCentsFromUsd(0.022)).toBe(fromTokens.userCostCents);
   });
 });
 
 describe('planOutputBudget', () => {
-  const sonnet = 'anthropic/claude-sonnet-5';
+  const sonnet = 'anthropic/claude-sonnet-5.5';
 
   it('uses the full output cap when the balance covers it', () => {
     // prompt: 1000 * $3/M = 0.3c; cap: 65536 * $15/M = 98.304c -> 99c total
@@ -185,10 +185,6 @@ describe('planOutputBudget', () => {
       promptCostCents: 1,
       reserveCents: 99,
     });
-  });
-
-  it("uses the model's own output limit when it is below the cap", () => {
-    expect(planOutputBudget('meta-llama/llama-4-scout', 1000, 1_000_000)?.maxTokens).toBe(16384);
   });
 
   it('shrinks max_tokens to what the balance can pay for', () => {

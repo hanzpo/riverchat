@@ -7,7 +7,7 @@ import {
   planOutputBudget,
   userCostCentsFromUsd,
 } from '../config/models.js';
-import { tierCanAccessCategory, TIER_CONFIGS } from '../config/tiers.js';
+import { tierCanAccessCategory, allowedCategories, TIER_CONFIGS } from '../config/tiers.js';
 import { isAllowedOrigin } from '../config/origins.js';
 import {
   getBalance,
@@ -287,12 +287,11 @@ async function handleStreamRequest(
   }
 
   if (!tierCanAccessCategory(balance.tier, modelConfig.category)) {
-    const tierConfig = TIER_CONFIGS[balance.tier];
     res.status(403).json({
       error: `Your ${balance.tier} plan does not include ${modelConfig.category} models. Upgrade to access ${modelConfig.displayName}.`,
       requiredAccess: modelConfig.category,
       currentTier: balance.tier,
-      allowedCategories: tierConfig.modelAccess,
+      allowedCategories: allowedCategories(balance.tier),
     });
     return;
   }

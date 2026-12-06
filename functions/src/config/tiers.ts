@@ -1,73 +1,80 @@
 export type SubscriptionTier = 'free' | 'pro' | 'max';
+export type PaidTier = Exclude<SubscriptionTier, 'free'>;
 export type ModelCategory = 'budget' | 'standard' | 'premium' | 'frontier';
 
 export interface TierConfig {
-  price: number; // Monthly price in cents
-  monthlyCredits: number; // Monthly token budget in cents
-  maxModelsPerPrompt: number; // -1 = unlimited
-  modelAccess: ModelCategory[];
+  name: string;
+  priceCents: number;
+  monthlyCredits: number;
+  maxModelsPerPrompt: number;
   webSearchEnabled: boolean;
-  stripePriceId?: string; // Set after Stripe products are created
 }
 
 export const TIER_CONFIGS: Record<SubscriptionTier, TierConfig> = {
   free: {
-    price: 0,
-    monthlyCredits: 200, // $2.00
+    name: 'Free',
+    priceCents: 0,
+    monthlyCredits: 200,
     maxModelsPerPrompt: 2,
-    modelAccess: ['budget'],
     webSearchEnabled: false,
   },
   pro: {
-    price: 2000, // $20.00
-    monthlyCredits: 2000, // $20.00
+    name: 'Pro',
+    priceCents: 2000,
+    monthlyCredits: 2000,
     maxModelsPerPrompt: 5,
-    modelAccess: ['budget', 'standard', 'premium'],
     webSearchEnabled: true,
-    stripePriceId: process.env.STRIPE_PRO_PRICE_ID || '',
   },
   max: {
-    price: 10000, // $100.00
-    monthlyCredits: 12000, // $120.00 (20% bonus)
-    maxModelsPerPrompt: -1, // unlimited
-    modelAccess: ['budget', 'standard', 'premium', 'frontier'],
+    name: 'Max',
+    priceCents: 10000,
+    monthlyCredits: 12000,
+    maxModelsPerPrompt: Infinity,
     webSearchEnabled: true,
-    stripePriceId: process.env.STRIPE_MAX_PRICE_ID || '',
   },
+};
+
+export const TIER_ORDER: SubscriptionTier[] = ['free', 'pro', 'max'];
+
+export const CATEGORY_ORDER: ModelCategory[] = ['budget', 'standard', 'premium', 'frontier'];
+
+export const CATEGORY_LABELS: Record<ModelCategory, string> = {
+  budget: 'Budget',
+  standard: 'Standard',
+  premium: 'Premium',
+  frontier: 'Frontier',
+};
+
+export const CATEGORY_MIN_TIER: Record<ModelCategory, SubscriptionTier> = {
+  budget: 'free',
+  standard: 'pro',
+  premium: 'pro',
+  frontier: 'max',
 };
 
 export const MARKUP_MULTIPLIER = 1.5;
 
-/** Check if a tier can access a model category */
-export function tierCanAccessCategory(
-  tier: SubscriptionTier,
-  category: ModelCategory
-): boolean {
-  return TIER_CONFIGS[tier].modelAccess.includes(category);
+export function tierCanAccessCategory(tier: SubscriptionTier, category: ModelCategory): boolean {
+  return TIER_ORDER.indexOf(tier) >= TIER_ORDER.indexOf(CATEGORY_MIN_TIER[category]);
 }
 
-/**
- * Map a Stripe price ID to a subscription tier.
- * Returns null for missing or unrecognized price IDs — callers must fail
- * closed rather than guessing a tier.
- */
+export function allowedCategories(tier: SubscriptionTier): ModelCategory[] {
+  return CATEGORY_ORDER.filter((category) => tierCanAccessCategory(tier, category));
+}
+
+export function stripePriceIds(): Record<PaidTier, string> {
+  return {
+    pro: process.env.STRIPE_PRO_PRICE_ID ?? '',
+    max: process.env.STRIPE_MAX_PRICE_ID ?? '',
+  };
+}
+
 export function getTierFromPriceId(
   priceId: string | undefined,
-  configs: Record<SubscriptionTier, TierConfig> = TIER_CONFIGS
-): SubscriptionTier | null {
+  ids: Record<PaidTier, string> = stripePriceIds()
+): PaidTier | null {
   if (!priceId) return null;
-  if (configs.pro.stripePriceId && priceId === configs.pro.stripePriceId) {
-    return 'pro';
-  }
-  if (configs.max.stripePriceId && priceId === configs.max.stripePriceId) {
-    return 'max';
-  }
+  if (ids.pro && priceId === ids.pro) return 'pro';
+  if (ids.max && priceId === ids.max) return 'max';
   return null;
-}
-
-/** Get the minimum tier required to access a category */
-export function minTierForCategory(category: ModelCategory): SubscriptionTier {
-  if (category === 'budget') return 'free';
-  if (category === 'standard' || category === 'premium') return 'pro';
-  return 'max'; // frontier
 }

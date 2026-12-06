@@ -7,7 +7,7 @@ A non-linear chat application that visualizes AI conversations as branching grap
 ## Features
 
 - **Branching conversations** -- fork from any message to explore different paths on an interactive graph
-- **20+ AI models** -- budget to frontier tier, including Claude, GPT, Gemini, Llama, DeepSeek, and more (via OpenRouter)
+- **30 AI models** -- budget to frontier tier, including Claude, GPT, Gemini, Grok, DeepSeek, and more (via OpenRouter)
 - **Multi-model responses** -- select multiple models and compare answers side by side
 - **Streaming** -- real-time token streaming for all models
 - **Web search** -- optionally ground responses with web results

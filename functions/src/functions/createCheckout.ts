@@ -1,7 +1,7 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import Stripe from 'stripe';
-import { TIER_CONFIGS, type SubscriptionTier } from '../config/tiers.js';
+import { stripePriceIds } from '../config/tiers.js';
 import { redirectOrigin } from '../config/origins.js';
 import {
   getOrCreateCustomer,
@@ -32,8 +32,8 @@ export const createCheckout = onCall(
       );
     }
 
-    const tierConfig = TIER_CONFIGS[tier as SubscriptionTier];
-    if (!tierConfig.stripePriceId) {
+    const priceId = stripePriceIds()[tier];
+    if (!priceId) {
       throw new HttpsError(
         'failed-precondition',
         'Stripe price not configured for this tier'
@@ -47,11 +47,11 @@ export const createCheckout = onCall(
     if (typeof currentSubscriptionId === 'string' && currentSubscriptionId) {
       const subscription = await retrieveSubscription(currentSubscriptionId);
       if (subscription?.status === 'active' || subscription?.status === 'trialing') {
-        if (subscription.items.data[0]?.price?.id === tierConfig.stripePriceId) {
+        if (subscription.items.data[0]?.price?.id === priceId) {
           throw new HttpsError('already-exists', 'You are already on this plan.');
         }
         try {
-          await changeSubscriptionPlan(subscription, tierConfig.stripePriceId);
+          await changeSubscriptionPlan(subscription, priceId);
         } catch (err) {
           if (err instanceof Stripe.errors.StripeCardError) {
             throw new HttpsError(
@@ -83,7 +83,7 @@ export const createCheckout = onCall(
 
     const url = await createSubscriptionCheckout(
       customerId,
-      tierConfig.stripePriceId,
+      priceId,
       request.auth.uid,
       tier,
       `${origin}/?checkout=success`,

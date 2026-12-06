@@ -1,232 +1,101 @@
 <template>
-  <!-- Resend interface when a user node is selected -->
-  <div v-if="resendMode && selectedUserMessage" :class="compact ? 'py-3' : 'py-4'">
-    <!-- Model Selection (Dropdowns) -->
-    <div class="mb-2 flex items-center gap-1.5 flex-wrap">
-      <button
-        @click="$emit('web-search-click', $event)"
-        class="flex items-center justify-center rounded-lg transition-all"
-        :class="{
-          'hover:opacity-80': canEnableWebSearch,
-          'cursor-pointer opacity-50 hover:opacity-70': !canEnableWebSearch,
-        }"
-        :style="`width: ${compact ? 18 : 20}px; height: ${compact ? 18 : 20}px; background: transparent; cursor: pointer;`"
-        :title="
-          canEnableWebSearch
-            ? webSearchEnabled
-              ? 'Web search enabled'
-              : 'Web search disabled'
-            : 'Upgrade to use web search'
-        "
-      >
-        <PhGlobe
-          :size="compact ? 14 : 16"
-          :style="
-            webSearchEnabled && canEnableWebSearch
-              ? 'color: var(--color-primary);'
-              : 'color: var(--color-text-tertiary);'
-          "
-        />
-      </button>
-      <div
-        v-for="(modelId, index) in selectedModelIds"
-        :key="index"
-        class="flex items-center gap-0.5"
-      >
-        <ModelDropdown
-          :selected-model-id="modelId"
-          :available-models="availableModels"
-          @select="(id: string) => $emit('model-select', index, id)"
-        />
+  <div class="composer" :class="{ 'is-compact': compact }">
+    <div v-if="resendMode && selectedUserMessage" class="composer-resend">
+      {{ selectedUserMessage.content }}
+    </div>
+
+    <template v-else>
+      <div v-if="branchContextText" class="composer-context">
+        <PhArrowBendDownRight :size="14" class="shrink-0 mt-0.5" />
+        <span class="composer-context-text">{{ branchContextText }}</span>
         <button
-          v-if="selectedModelIds.length > 1"
-          @click="$emit('remove-model', index)"
-          class="p-0.5 rounded hover:bg-white/10 transition-colors"
-          style="color: var(--color-text-tertiary)"
-          title="Remove model"
-        >
-          <PhX :size="10" weight="bold" />
-        </button>
-      </div>
-      <button
-        v-if="selectedModelIds.length < maxModelsPerPrompt"
-        @click="$emit('add-model')"
-        class="flex items-center justify-center w-6 h-6 rounded-md hover:bg-white/10 transition-colors"
-        style="color: var(--color-text-tertiary); border: 1px dashed var(--color-border)"
-        title="Add model"
-      >
-        <PhPlus :size="10" weight="bold" />
-      </button>
-    </div>
-
-    <!-- User message content (greyed out) -->
-    <div
-      class="rounded-lg"
-      :class="compact ? 'mb-2 p-3' : 'mb-3 p-4'"
-      style="background: var(--color-background-secondary); border: 1px solid var(--color-border)"
-    >
-      <div
-        class="leading-relaxed break-words whitespace-pre-wrap"
-        :class="compact ? 'text-[13.5px]' : 'text-sm'"
-        style="color: var(--color-text-tertiary); opacity: 0.6"
-      >
-        {{ selectedUserMessage.content }}
-      </div>
-    </div>
-
-    <!-- Resend button -->
-    <div class="flex justify-end">
-      <button
-        @click="$emit('resend')"
-        :disabled="selectedModelIds.length === 0 || isSending"
-        class="flex items-center gap-2 rounded-lg transition-all font-medium"
-        :class="compact ? 'px-3 py-1.5 text-xs' : 'px-4 py-2 text-sm'"
-        :style="
-          selectedModelIds.length === 0 || isSending
-            ? 'background: var(--color-border); color: var(--color-text-tertiary); cursor: not-allowed;'
-            : 'background: var(--color-primary); color: white; cursor: pointer;'
-        "
-        :title="
-          isSending
-            ? 'Sending...'
-            : selectedModelIds.length > 1
-              ? `Resend to ${selectedModelIds.length} models`
-              : 'Resend message'
-        "
-      >
-        <div v-if="isSending" class="loading-spinner-small"></div>
-        <PhArrowsClockwise v-else :size="compact ? 14 : 16" />
-        <span>Resend</span>
-      </button>
-    </div>
-  </div>
-
-  <!-- Normal input area when AI node is selected or in new root mode -->
-  <div v-else>
-    <!-- Branch Context Display (like Cursor) -->
-    <div
-      v-if="branchContextText"
-      class="bg-accent/10 border border-accent/30 rounded-lg animate-slide-in"
-      :class="compact ? 'mb-3 p-3' : 'mb-4 p-3.5'"
-    >
-      <div class="flex items-start justify-between gap-2 mb-2">
-        <div class="flex items-center gap-2">
-          <PhGitBranch :size="compact ? 14 : 16" class="text-accent" />
-          <span
-            class="font-bold text-accent uppercase tracking-wider"
-            :class="compact ? 'text-[11px]' : 'text-xs'"
-            >Selected Context</span
-          >
-        </div>
-        <button
+          class="icon-btn composer-context-clear"
+          title="Remove selected text"
           @click="$emit('clear-branch-context')"
-          class="transition-colors text-xs font-bold px-2 py-0.5 hover:bg-white/10 rounded flex items-center"
-          style="color: var(--color-text-tertiary)"
-          title="Clear context"
         >
-          <PhX :size="compact ? 14 : 16" />
+          <PhX :size="12" />
         </button>
       </div>
-      <div
-        class="italic pl-3 border-l-2 border-accent/50 max-h-24 overflow-y-auto"
-        :class="compact ? 'text-[12px]' : 'text-sm'"
-        style="color: var(--color-text-secondary)"
-      >
-        "{{ branchContextText }}"
-      </div>
-    </div>
 
-    <!-- Model Selection (Dropdowns) -->
-    <div class="mb-2 flex items-center gap-1.5 flex-wrap">
-      <button
-        @click="$emit('web-search-click', $event)"
-        class="flex items-center justify-center rounded-lg transition-all"
-        :class="{
-          'hover:opacity-80': canEnableWebSearch,
-          'cursor-pointer opacity-50 hover:opacity-70': !canEnableWebSearch,
-        }"
-        :style="`width: ${compact ? 18 : 20}px; height: ${compact ? 18 : 20}px; background: transparent; cursor: pointer;`"
-        :title="
-          canEnableWebSearch
-            ? webSearchEnabled
-              ? 'Web search enabled'
-              : 'Web search disabled'
-            : 'Upgrade to use web search'
-        "
-      >
-        <PhGlobe
-          :size="compact ? 14 : 16"
-          :style="
-            webSearchEnabled && canEnableWebSearch
-              ? 'color: var(--color-primary);'
-              : 'color: var(--color-text-tertiary);'
-          "
-        />
-      </button>
-      <div
-        v-for="(modelId, index) in selectedModelIds"
-        :key="index"
-        class="flex items-center gap-0.5"
-      >
-        <ModelDropdown
-          :selected-model-id="modelId"
-          :available-models="availableModels"
-          @select="(id: string) => $emit('model-select', index, id)"
-        />
-        <button
-          v-if="selectedModelIds.length > 1"
-          @click="$emit('remove-model', index)"
-          class="p-0.5 rounded hover:bg-white/10 transition-colors"
-          style="color: var(--color-text-tertiary)"
-          title="Remove model"
-        >
-          <PhX :size="10" weight="bold" />
-        </button>
-      </div>
-      <button
-        v-if="selectedModelIds.length < maxModelsPerPrompt"
-        @click="$emit('add-model')"
-        class="flex items-center justify-center w-6 h-6 rounded-md hover:bg-white/10 transition-colors"
-        style="color: var(--color-text-tertiary); border: 1px dashed var(--color-border)"
-        title="Add model"
-      >
-        <PhPlus :size="10" weight="bold" />
-      </button>
-    </div>
-
-    <div class="flex items-end" :class="compact ? 'gap-2' : 'gap-3'">
       <textarea
         ref="textarea"
         v-model="inputText"
         data-chat-input
-        class="textarea-material flex-1"
-        :class="compact ? 'text-[13.5px]' : 'text-sm'"
-        :placeholder="branchContextText ? 'Ask about the selected text...' : 'Type your message...'"
+        class="composer-input"
+        :placeholder="branchContextText ? 'Ask about the selected text' : 'Message'"
         rows="1"
-        :style="`resize: none; min-height: ${compact ? 40 : 44}px; max-height: 200px;`"
         @input="$emit('textarea-input')"
         @keydown="$emit('keydown', $event)"
       ></textarea>
+    </template>
+
+    <div class="composer-bar">
+      <button
+        class="icon-btn"
+        :class="{ 'is-on': webSearchEnabled && canEnableWebSearch }"
+        :aria-pressed="webSearchEnabled && canEnableWebSearch"
+        :title="
+          canEnableWebSearch
+            ? webSearchEnabled
+              ? 'Web search on'
+              : 'Web search off'
+            : 'Web search needs Pro'
+        "
+        @click="$emit('web-search-click', $event)"
+      >
+        <PhGlobe :size="16" />
+      </button>
+
+      <div class="composer-models">
+        <div v-for="(modelId, index) in selectedModelIds" :key="index" class="composer-model">
+          <ModelDropdown
+            :selected-model-id="modelId"
+            :available-models="availableModels"
+            @select="(id: string) => $emit('model-select', index, id)"
+          />
+          <button
+            v-if="selectedModelIds.length > 1"
+            class="composer-model-remove"
+            title="Remove model"
+            @click="$emit('remove-model', index)"
+          >
+            <PhX :size="10" />
+          </button>
+        </div>
+        <button
+          v-if="selectedModelIds.length < maxModelsPerPrompt"
+          class="icon-btn composer-add"
+          title="Compare with another model"
+          @click="$emit('add-model')"
+        >
+          <PhPlus :size="14" />
+        </button>
+      </div>
 
       <button
-        @click="$emit('send')"
-        :disabled="!inputText.trim() || !canSend || selectedModelIds.length === 0 || isSending"
-        class="flex items-center justify-center rounded-lg transition-all"
-        :style="
-          !inputText.trim() || !canSend || selectedModelIds.length === 0 || isSending
-            ? `width: ${compact ? 40 : 44}px; height: ${compact ? 40 : 44}px; background: var(--color-border); cursor: not-allowed;`
-            : `width: ${compact ? 40 : 44}px; height: ${compact ? 40 : 44}px; background: var(--color-primary); cursor: pointer;`
-        "
+        v-if="resendMode && selectedUserMessage"
+        class="btn-primary composer-resend-btn"
+        :disabled="selectedModelIds.length === 0 || isSending"
         :title="
-          isSending
-            ? 'Sending...'
-            : selectedModelIds.length > 1
-              ? `Send to ${selectedModelIds.length} models`
-              : 'Send message'
+          selectedModelIds.length > 1
+            ? `Send again to ${selectedModelIds.length} models`
+            : 'Send again'
         "
+        @click="$emit('resend')"
       >
-        <div v-if="isSending" class="loading-spinner-small"></div>
-        <PhArrowUp v-else :size="compact ? 18 : 20" style="color: white" />
+        <span v-if="isSending" class="spinner spinner-light"></span>
+        <PhArrowsClockwise v-else :size="14" />
+        Send again
+      </button>
+      <button
+        v-else
+        class="composer-send"
+        :disabled="!inputText.trim() || !canSend || selectedModelIds.length === 0 || isSending"
+        :title="selectedModelIds.length > 1 ? `Send to ${selectedModelIds.length} models` : 'Send'"
+        @click="$emit('send')"
+      >
+        <span v-if="isSending" class="spinner spinner-light"></span>
+        <PhArrowUp v-else :size="16" weight="bold" />
       </button>
     </div>
   </div>
@@ -236,7 +105,7 @@
 import { ref } from 'vue';
 import type { MessageNode, LLMModel } from '../types';
 import {
-  PhGitBranch,
+  PhArrowBendDownRight,
   PhX,
   PhGlobe,
   PhPlus,
@@ -245,49 +114,192 @@ import {
 } from '@phosphor-icons/vue';
 import ModelDropdown from './ModelDropdown.vue';
 
-interface Props {
-  /** Smaller sizing used by the side chat panel (ChatHistory). */
-  compact?: boolean;
-  /** Show the resend UI instead of the normal input. */
-  resendMode: boolean;
-  selectedUserMessage: MessageNode | null;
-  selectedModelIds: string[];
-  availableModels: LLMModel[];
-  maxModelsPerPrompt: number;
-  webSearchEnabled: boolean;
-  canEnableWebSearch: boolean;
-  canSend: boolean;
-  isSending: boolean;
-  branchContextText: string;
-}
+withDefaults(
+  defineProps<{
+    compact?: boolean;
+    resendMode: boolean;
+    selectedUserMessage: MessageNode | null;
+    selectedModelIds: string[];
+    availableModels: LLMModel[];
+    maxModelsPerPrompt: number;
+    webSearchEnabled: boolean;
+    canEnableWebSearch: boolean;
+    canSend: boolean;
+    isSending: boolean;
+    branchContextText: string;
+  }>(),
+  { compact: false }
+);
 
-interface Emits {
-  (e: 'web-search-click', event: MouseEvent): void;
-  (e: 'model-select', index: number, modelId: string): void;
-  (e: 'add-model'): void;
-  (e: 'remove-model', index: number): void;
-  (e: 'send'): void;
-  (e: 'resend'): void;
-  (e: 'keydown', event: KeyboardEvent): void;
-  (e: 'textarea-input'): void;
-  (e: 'clear-branch-context'): void;
-}
-
-withDefaults(defineProps<Props>(), {
-  compact: false,
-});
-defineEmits<Emits>();
+defineEmits<{
+  'web-search-click': [event: MouseEvent];
+  'model-select': [index: number, modelId: string];
+  'add-model': [];
+  'remove-model': [index: number];
+  send: [];
+  resend: [];
+  keydown: [event: KeyboardEvent];
+  'textarea-input': [];
+  'clear-branch-context': [];
+}>();
 
 const inputText = defineModel<string>({ required: true });
-
 const textarea = ref<HTMLTextAreaElement | null>(null);
 
-defineExpose({
-  /** The underlying textarea element, so parents can wire focus/resize logic. */
-  textarea,
-});
+defineExpose({ textarea });
 </script>
 
 <style scoped>
-@import './chat-panel.css';
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--color-background-elevated);
+  border: 1px solid var(--color-border);
+  transition: border-color 0.12s var(--ease-in-out);
+}
+
+.composer:focus-within {
+  border-color: var(--color-border-strong);
+}
+
+.composer-input {
+  width: 100%;
+  min-height: 24px;
+  max-height: 200px;
+  padding: 4px 6px;
+  resize: none;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--color-text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.composer-input::placeholder {
+  color: var(--color-text-tertiary);
+}
+
+.composer-resend {
+  padding: 4px 6px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.composer-context {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 4px 6px 8px;
+  border-radius: 8px;
+  background: var(--color-background-hover);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.composer-context-text {
+  flex: 1;
+  min-width: 0;
+  font-style: italic;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.composer-context-clear {
+  width: 22px;
+  height: 22px;
+}
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.composer-models {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.composer-model {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.composer-model-remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--color-background-hover);
+  border: 1px solid var(--color-border-light);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.composer-model:hover .composer-model-remove,
+.composer-model-remove:focus-visible {
+  display: flex;
+}
+
+.composer-add {
+  width: 28px;
+  height: 28px;
+}
+
+.icon-btn.is-on {
+  color: var(--color-primary);
+  background: var(--color-primary-muted);
+}
+
+.composer-send {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: none;
+  background: var(--color-text-primary);
+  color: var(--color-background);
+  cursor: pointer;
+  transition: opacity 0.12s var(--ease-in-out);
+}
+
+.composer-send:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+
+.composer-resend-btn {
+  flex-shrink: 0;
+}
+
+.spinner-light {
+  border-color: rgba(0, 0, 0, 0.2);
+  border-top-color: currentColor;
+}
 </style>

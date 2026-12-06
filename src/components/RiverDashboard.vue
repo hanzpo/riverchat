@@ -1,171 +1,136 @@
 <template>
   <div v-if="isOpen" class="modal-backdrop z-[200]" @click.self="emit('close')">
-    <div class="modal-content w-[700px] max-h-[80vh] p-8 flex flex-col">
-      <div class="mb-6">
-        <h2
-          class="text-xl font-semibold mb-2"
-          style="color: var(--color-text-primary); letter-spacing: -0.01em"
+    <div
+      ref="modalEl"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="river-dashboard-title"
+      class="modal-content w-[560px] max-h-[80vh] p-6 flex flex-col"
+    >
+      <div class="flex items-center justify-between mb-4">
+        <h2 id="river-dashboard-title" class="text-base font-semibold">Rivers</h2>
+        <button type="button" class="icon-btn -mr-1.5" aria-label="Close" @click="emit('close')">
+          <PhX :size="16" />
+        </button>
+      </div>
+
+      <div class="flex gap-2 mb-4">
+        <input
+          v-model="newRiverName"
+          type="text"
+          placeholder="New river name"
+          aria-label="New river name"
+          class="input-material flex-1"
+          @keyup.enter="handleCreateRiver"
+        />
+        <button
+          type="button"
+          class="btn-primary whitespace-nowrap"
+          :disabled="!newRiverName.trim() || isLoading"
+          @click="handleCreateRiver"
         >
-          Your Rivers
-        </h2>
-        <p class="text-sm font-medium" style="color: var(--color-text-secondary)">
-          Manage your conversation sessions
-        </p>
+          Create river
+        </button>
       </div>
 
-      <!-- Create New River -->
-      <div class="mb-5">
-        <div class="flex gap-3">
-          <input
-            v-model="newRiverName"
-            type="text"
-            placeholder="Enter river name..."
-            class="input-material flex-1"
-            @keyup.enter="handleCreateRiver"
-          />
-          <button
-            @click="handleCreateRiver"
-            :disabled="!newRiverName.trim() || isLoading"
-            class="btn-material px-5 py-2.5 whitespace-nowrap flex items-center justify-center gap-3"
-            style="min-width: 140px"
-          >
-            <div v-if="isLoading" class="loading-spinner-small"></div>
-            <span>{{ isLoading ? 'Creating...' : '+ New River' }}</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Rivers List -->
-      <div class="flex-1 overflow-y-auto min-h-[200px] overflow-x-visible">
+      <div class="flex-1 overflow-y-auto -mx-2 min-h-0">
         <div
-          v-if="rivers.length === 0"
-          class="text-center py-15 px-5"
-          style="color: var(--color-text-secondary)"
+          v-for="river in sortedRivers"
+          :key="river.id"
+          class="river-row"
+          role="button"
+          tabindex="0"
+          @click="handleOpenRiver(river.id)"
+          @keydown.enter.self="handleOpenRiver(river.id)"
         >
-          <p class="text-sm mb-2 font-medium">No rivers yet</p>
-          <p class="text-xs font-medium" style="color: var(--color-text-tertiary)">
-            Create your first conversation river above
-          </p>
-        </div>
-
-        <div v-else class="flex flex-col gap-3">
           <div
-            v-for="river in sortedRivers"
-            :key="river.id"
-            class="card-material card-material-hover p-4 cursor-pointer flex justify-between items-center overflow-visible"
-            @click="handleOpenRiver(river.id)"
+            v-if="editingRiverId === river.id"
+            class="flex items-center gap-1 flex-1"
+            @click.stop
           >
+            <input
+              ref="renameInput"
+              v-model="editingRiverName"
+              type="text"
+              aria-label="River name"
+              class="input-material flex-1"
+              style="padding: 4px 8px"
+              @keydown.enter.stop="confirmRename"
+              @keydown.escape.stop="cancelRename"
+              @blur="confirmRename"
+            />
+            <button
+              type="button"
+              class="icon-btn"
+              aria-label="Save"
+              @mousedown.prevent="confirmRename"
+            >
+              <PhCheck :size="14" />
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              aria-label="Cancel"
+              @mousedown.prevent="cancelRename"
+            >
+              <PhX :size="14" />
+            </button>
+          </div>
+
+          <template v-else>
             <div class="flex-1 min-w-0">
-              <div class="flex items-center gap-2 mb-1.5">
-                <!-- Inline rename input -->
-                <div
-                  v-if="editingRiverId === river.id"
-                  class="flex items-center gap-2 flex-1"
-                  @click.stop
-                >
-                  <input
-                    ref="renameInput"
-                    v-model="editingRiverName"
-                    type="text"
-                    class="input-material text-sm font-semibold"
-                    style="padding: 2px 8px; height: 28px"
-                    @keyup.enter="confirmRename"
-                    @keyup.escape="cancelRename"
-                    @blur="confirmRename"
-                  />
-                  <button
-                    @mousedown.prevent="confirmRename"
-                    class="btn-material"
-                    style="padding: 4px 6px"
-                    title="Save"
-                  >
-                    <PhCheck :size="14" />
-                  </button>
-                  <button
-                    @mousedown.prevent="cancelRename"
-                    class="btn-material"
-                    style="padding: 4px 6px"
-                    title="Cancel"
-                  >
-                    <PhX :size="14" />
-                  </button>
-                </div>
-                <!-- Normal river name display -->
-                <h3
-                  v-else
-                  class="text-sm font-semibold overflow-hidden text-ellipsis whitespace-nowrap"
-                  style="color: var(--color-text-primary); letter-spacing: -0.01em"
-                >
-                  {{ river.name }}
-                </h3>
-                <span
-                  v-if="river.id === activeRiverId && editingRiverId !== river.id"
-                  class="px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide"
-                  style="
-                    background: var(--color-success-bg);
-                    color: var(--color-success);
-                    border: 1px solid var(--color-success);
-                  "
-                >
-                  Active
-                </span>
+              <div class="flex items-center gap-2">
+                <span class="text-[13px] font-medium truncate">{{ river.name }}</span>
+                <span v-if="river.id === activeRiverId" class="current-pill">Current</span>
               </div>
-              <div class="flex gap-4 text-xs font-medium" style="color: var(--color-text-tertiary)">
-                <span>{{ formatDate(river.lastModified) }}</span>
-                <span>{{ getNodeCount(river) }} nodes</span>
+              <div class="text-xs mt-0.5" style="color: var(--color-text-tertiary)">
+                {{ formatDate(river.lastModified) }} · {{ getNodeCount(river) }}
+                {{ getNodeCount(river) === 1 ? 'message' : 'messages' }}
               </div>
             </div>
-
-            <div v-if="editingRiverId !== river.id" class="flex gap-2" @click.stop>
+            <div class="row-actions flex gap-0.5" @click.stop>
               <button
-                @click="handleRenameRiver(river)"
+                type="button"
+                class="icon-btn"
                 :disabled="isLoading"
-                class="btn-material"
-                style="padding: 6px 10px; font-size: 12px"
+                aria-label="Rename"
                 title="Rename"
+                @click="handleRenameRiver(river)"
               >
                 <PhPencilSimple :size="14" />
               </button>
               <button
-                @click="handleDeleteRiver(river)"
+                type="button"
+                class="icon-btn"
                 :disabled="isLoading"
-                class="btn-material"
-                style="padding: 6px 10px; font-size: 12px"
+                aria-label="Delete"
                 title="Delete"
+                @click="handleDeleteRiver(river)"
               >
                 <PhTrash :size="14" />
               </button>
             </div>
-          </div>
+          </template>
         </div>
       </div>
 
-      <!-- Close Button -->
-      <div class="flex justify-end mt-5 pt-5" style="border-top: 1px solid var(--color-border)">
-        <button @click="emit('close')" class="btn-material" style="padding: 8px 16px">Close</button>
-      </div>
-
-      <!-- Loading Overlay -->
       <div
         v-if="isLoading"
-        class="absolute inset-0 flex items-center justify-center rounded-lg"
-        style="background: rgba(0, 0, 0, 0.5); backdrop-filter: blur(2px)"
+        class="absolute inset-0 flex items-center justify-center rounded-xl"
+        style="background: rgba(0, 0, 0, 0.5)"
+        role="status"
+        aria-label="Loading"
       >
-        <div style="display: flex; flex-direction: column; align-items: center">
-          <div class="loading-spinner" style="margin-bottom: 20px"></div>
-          <p class="text-sm font-semibold" style="color: var(--color-text-primary)">
-            Processing...
-          </p>
-        </div>
+        <span class="spinner" style="width: 20px; height: 20px"></span>
       </div>
     </div>
   </div>
 
-  <!-- Confirmation Modal for Delete -->
   <ConfirmationModal
     :is-open="deleteConfirmation.isOpen"
-    title="Delete River?"
-    :message="`Are you sure you want to delete &quot;${deleteConfirmation.riverName}&quot;? This action cannot be undone.`"
+    :title="`Delete “${deleteConfirmation.riverName}”?`"
+    message="This river and all its messages will be deleted. This can't be undone."
     confirm-text="Delete"
     cancel-text="Cancel"
     :is-dangerous="true"
@@ -175,10 +140,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick } from 'vue';
+import { ref, computed, nextTick, watch } from 'vue';
 import type { River } from '../types';
 import { PhPencilSimple, PhTrash, PhCheck, PhX } from '@phosphor-icons/vue';
 import ConfirmationModal from './ConfirmationModal.vue';
+import { useModalA11y } from '../composables/useModalA11y';
 
 interface Props {
   isOpen: boolean;
@@ -198,9 +164,13 @@ interface Emits {
 const props = defineProps<Props>();
 const emit = defineEmits<Emits>();
 
+const modalEl = ref<HTMLElement | null>(null);
+useModalA11y(() => props.isOpen, modalEl);
+
 const newRiverName = ref('');
 const editingRiverId = ref<string | null>(null);
 const editingRiverName = ref('');
+const renameInput = ref<HTMLInputElement[] | HTMLInputElement | null>(null);
 const deleteConfirmation = ref({
   isOpen: false,
   riverId: '',
@@ -208,40 +178,44 @@ const deleteConfirmation = ref({
 });
 
 const sortedRivers = computed(() => {
-  if (!props.rivers || !Array.isArray(props.rivers)) {
-    return [];
-  }
-  return [...props.rivers].sort((a, b) => {
-    return new Date(b.lastModified).getTime() - new Date(a.lastModified).getTime();
-  });
+  if (!Array.isArray(props.rivers)) return [];
+  return [...props.rivers].sort(
+    (a, b) => new Date(b.lastModified).getTime() - new Date(a.lastModified).getTime()
+  );
 });
 
-function handleCreateRiver() {
-  if (newRiverName.value.trim()) {
-    emit('create', newRiverName.value.trim());
-    newRiverName.value = '';
+// The delete confirmation lives outside the v-if root, so it must be reset
+// when the dashboard is closed (for example with Escape) or it stays open.
+watch(
+  () => props.isOpen,
+  (open) => {
+    if (!open) {
+      cancelRename();
+      deleteConfirmation.value = { isOpen: false, riverId: '', riverName: '' };
+    }
   }
+);
+
+function handleCreateRiver() {
+  const name = newRiverName.value.trim();
+  if (!name || props.isLoading) return;
+  emit('create', name);
+  newRiverName.value = '';
 }
 
 function handleOpenRiver(riverId: string) {
+  if (editingRiverId.value) return;
   emit('open', riverId);
   emit('close');
 }
-
-const renameInput = ref<HTMLInputElement | null>(null);
 
 function handleRenameRiver(river: River) {
   editingRiverId.value = river.id;
   editingRiverName.value = river.name;
   nextTick(() => {
-    if (renameInput.value) {
-      // Handle ref array from v-for (Vue returns array of refs)
-      const input = Array.isArray(renameInput.value) ? renameInput.value[0] : renameInput.value;
-      if (input) {
-        input.focus();
-        input.select();
-      }
-    }
+    const input = Array.isArray(renameInput.value) ? renameInput.value[0] : renameInput.value;
+    input?.focus();
+    input?.select();
   });
 }
 
@@ -252,8 +226,7 @@ function confirmRename() {
   if (trimmed && river && trimmed !== river.name) {
     emit('rename', editingRiverId.value, trimmed);
   }
-  editingRiverId.value = null;
-  editingRiverName.value = '';
+  cancelRename();
 }
 
 function cancelRename() {
@@ -273,17 +246,12 @@ function confirmDelete() {
   if (deleteConfirmation.value.riverId) {
     emit('delete', deleteConfirmation.value.riverId);
   }
-  deleteConfirmation.value = {
-    isOpen: false,
-    riverId: '',
-    riverName: '',
-  };
+  deleteConfirmation.value = { isOpen: false, riverId: '', riverName: '' };
 }
 
 function formatDate(dateString: string): string {
   const date = new Date(dateString);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
+  const diffMs = Date.now() - date.getTime();
   const diffMins = Math.floor(diffMs / 60000);
   const diffHours = Math.floor(diffMs / 3600000);
   const diffDays = Math.floor(diffMs / 86400000);
@@ -292,42 +260,56 @@ function formatDate(dateString: string): string {
   if (diffMins < 60) return `${diffMins}m ago`;
   if (diffHours < 24) return `${diffHours}h ago`;
   if (diffDays < 7) return `${diffDays}d ago`;
-
   return date.toLocaleDateString();
 }
 
 function getNodeCount(river: River): number {
-  if (!river.nodes || typeof river.nodes !== 'object') {
-    return 0;
-  }
+  if (!river.nodes || typeof river.nodes !== 'object') return 0;
   return Object.keys(river.nodes).length;
 }
 </script>
 
 <style scoped>
-/* Loading Spinners */
-.loading-spinner {
-  width: 40px;
-  height: 40px;
-  border: 3px solid rgba(255, 255, 255, 0.1);
-  border-top-color: var(--color-primary);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
+.river-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 8px 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 0.12s var(--ease-in-out);
 }
 
-.loading-spinner-small {
-  width: 16px;
-  height: 16px;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  border-top-color: white;
-  border-radius: 50%;
-  animation: spin 0.6s linear infinite;
-  flex-shrink: 0;
+.river-row:hover,
+.river-row:focus-visible {
+  background: var(--color-background-hover);
 }
 
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
+.row-actions {
+  opacity: 0;
+  transition: opacity 0.12s var(--ease-in-out);
+}
+
+.river-row:hover .row-actions,
+.river-row:focus-within .row-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .row-actions {
+    opacity: 1;
   }
+}
+
+.current-pill {
+  flex-shrink: 0;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-light);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--color-text-secondary);
 }
 </style>

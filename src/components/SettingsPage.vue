@@ -1,99 +1,69 @@
 <template>
   <div class="fixed inset-0 flex z-[100]" style="background: var(--color-background)">
-    <!-- Sidebar with Tabs -->
-    <div
-      class="w-64 border-r flex flex-col"
+    <nav
+      class="w-56 shrink-0 flex flex-col gap-4 p-3 border-r"
       style="border-color: var(--color-border); background: var(--color-background-secondary)"
     >
-      <!-- Back Button -->
-      <div class="p-4 border-b" style="border-color: var(--color-border)">
-        <button
-          @click="handleBack"
-          class="flex items-center gap-2 text-sm font-semibold hover:opacity-80 transition-opacity"
-          style="color: var(--color-text-primary)"
-        >
-          <PhArrowLeft :size="16" />
-          Back
-        </button>
-      </div>
-
-      <!-- Tab List -->
-      <div class="flex-1 p-4">
-        <h2
-          class="text-xs font-bold uppercase tracking-wider mb-4"
-          style="color: var(--color-text-tertiary)"
-        >
+      <button type="button" class="btn-ghost self-start" @click="handleBack">
+        <PhArrowLeft :size="14" />
+        Back
+      </button>
+      <div class="flex flex-col gap-0.5">
+        <h2 class="px-3 pb-1 text-xs font-medium" style="color: var(--color-text-tertiary)">
           Settings
         </h2>
-        <div class="space-y-1">
-          <button
-            v-for="tab in tabs"
-            :key="tab.id"
-            @click="activeTab = tab.id"
-            class="w-full text-left px-4 py-3 rounded-lg transition-all text-sm font-semibold"
-            :class="
-              activeTab === tab.id
-                ? 'text-primary border border-primary'
-                : 'text-secondary hover:bg-white/5 border border-transparent'
-            "
-            :style="activeTab === tab.id ? 'background: var(--color-primary);' : ''"
-          >
-            <span :style="activeTab === tab.id ? 'color: var(--color-background);' : ''">
-              {{ tab.name }}
-            </span>
-          </button>
-        </div>
+        <button
+          v-for="tab in tabs"
+          :key="tab.id"
+          type="button"
+          class="settings-tab"
+          :class="{ 'settings-tab-active': activeTab === tab.id }"
+          :aria-current="activeTab === tab.id ? 'page' : undefined"
+          @click="activeTab = tab.id"
+        >
+          {{ tab.name }}
+        </button>
       </div>
-    </div>
+    </nav>
 
-    <!-- Main Content Area -->
-    <div class="flex-1 flex flex-col overflow-hidden">
-      <!-- Plan & Usage Tab -->
-      <div v-if="activeTab === 'plan'" class="flex-1 overflow-y-auto p-8">
-        <div class="max-w-3xl">
-          <!-- Current Plan Badge -->
-          <div class="mb-6">
-            <h2 class="text-lg font-bold mb-4" style="color: var(--color-text-primary)">
-              Your Plan
-            </h2>
-            <div
-              class="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold uppercase tracking-wider"
-              :style="tierBadgeStyle"
-            >
-              {{ subscription.tier.value }}
+    <main class="flex-1 overflow-y-auto">
+      <div v-if="activeTab === 'plan'" class="max-w-3xl px-10 py-8 flex flex-col gap-8">
+        <section>
+          <div class="flex items-center justify-between mb-4">
+            <div class="flex items-center gap-2">
+              <h2 class="section-title">Plan</h2>
+              <span class="pill">{{ tierLabel }}</span>
             </div>
+            <button
+              v-if="subscription.tier.value !== 'free'"
+              type="button"
+              class="btn-material"
+              @click="handleManageBilling"
+            >
+              Manage billing
+            </button>
           </div>
 
-          <!-- Balance Card -->
-          <div
-            class="rounded-lg p-6 mb-6"
-            style="
-              background: var(--color-background-secondary);
-              border: 1px solid var(--color-border);
-            "
-          >
-            <h3 class="text-sm font-bold mb-4" style="color: var(--color-text-primary)">Balance</h3>
-
-            <!-- Subscription Credits -->
-            <div class="mb-4">
-              <div class="flex justify-between items-center mb-2">
-                <span class="text-xs font-semibold" style="color: var(--color-text-secondary)"
-                  >Subscription Credits</span
-                >
-                <span class="text-sm font-bold" style="color: var(--color-text-primary)"
-                  >${{ subscription.displayBalance.value.subscription }}</span
-                >
+          <div class="card-material p-5 flex flex-col gap-4">
+            <div>
+              <div class="flex justify-between items-baseline mb-2">
+                <span class="text-[13px]" style="color: var(--color-text-secondary)">
+                  Monthly credits
+                </span>
+                <span class="text-[13px] font-medium tabular-nums">
+                  ${{ subscription.displayBalance.value.subscription }}
+                </span>
               </div>
-              <div class="w-full h-2 rounded-full" style="background: var(--color-border)">
+              <div class="h-1.5 rounded-full" style="background: var(--color-background-hover)">
                 <div
-                  class="h-2 rounded-full transition-all"
+                  class="h-1.5 rounded-full"
                   style="background: var(--color-primary)"
                   :style="{ width: subscriptionProgressWidth }"
                 ></div>
               </div>
               <div
                 v-if="subscription.daysUntilReset.value !== null"
-                class="text-[10px] font-medium mt-1"
+                class="text-xs mt-1.5"
                 style="color: var(--color-text-tertiary)"
               >
                 Resets in {{ subscription.daysUntilReset.value }} day{{
@@ -102,432 +72,217 @@
               </div>
             </div>
 
-            <!-- Prepaid Credits -->
-            <div class="flex justify-between items-center mb-4">
-              <span class="text-xs font-semibold" style="color: var(--color-text-secondary)"
-                >Prepaid Credits</span
-              >
-              <span class="text-sm font-bold" style="color: var(--color-text-primary)"
-                >${{ subscription.displayBalance.value.prepaid }}</span
-              >
-            </div>
-
-            <!-- Total -->
-            <div
-              class="pt-3 border-t flex justify-between items-center"
-              style="border-color: var(--color-border)"
-            >
-              <span class="text-sm font-bold" style="color: var(--color-text-primary)"
-                >Total Balance</span
-              >
-              <span class="text-lg font-bold" style="color: var(--color-primary)"
-                >${{ subscription.displayBalance.value.total }}</span
-              >
-            </div>
-          </div>
-
-          <!-- Plan Comparison -->
-          <div class="mb-6">
-            <h3 class="text-sm font-bold mb-4" style="color: var(--color-text-primary)">Plans</h3>
-            <div class="grid grid-cols-3 gap-4">
-              <!-- Free Plan -->
-              <div
-                class="rounded-lg p-4"
-                :class="
-                  subscription.tier.value === 'free'
-                    ? 'border-2 border-primary'
-                    : 'border border-white/10'
-                "
-                style="background: var(--color-background-secondary)"
-              >
-                <div
-                  class="text-xs font-bold uppercase tracking-wider mb-1"
-                  style="color: var(--color-text-tertiary)"
-                >
-                  Free
-                </div>
-                <div class="text-xl font-bold mb-3" style="color: var(--color-text-primary)">
-                  $0<span class="text-xs font-normal">/mo</span>
-                </div>
-                <ul class="space-y-1.5 text-xs" style="color: var(--color-text-secondary)">
-                  <li>$2.00/mo credits</li>
-                  <li>Budget models only</li>
-                  <li>2 models per prompt</li>
-                </ul>
-                <div
-                  v-if="subscription.tier.value === 'free'"
-                  class="mt-4 text-xs font-bold text-center py-2 rounded-md"
-                  style="background: var(--color-primary-muted); color: var(--color-primary)"
-                >
-                  Current Plan
-                </div>
-              </div>
-
-              <!-- Pro Plan -->
-              <div
-                class="rounded-lg p-4"
-                :class="
-                  subscription.tier.value === 'pro'
-                    ? 'border-2 border-primary'
-                    : 'border border-white/10'
-                "
-                style="background: var(--color-background-secondary)"
-              >
-                <div
-                  class="text-xs font-bold uppercase tracking-wider mb-1"
-                  style="color: var(--color-text-tertiary)"
-                >
-                  Pro
-                </div>
-                <div class="text-xl font-bold mb-3" style="color: var(--color-text-primary)">
-                  $20<span class="text-xs font-normal">/mo</span>
-                </div>
-                <ul class="space-y-1.5 text-xs" style="color: var(--color-text-secondary)">
-                  <li>$20.00/mo credits</li>
-                  <li>Budget + Standard + Premium</li>
-                  <li>5 models per prompt</li>
-                  <li>Web search</li>
-                </ul>
-                <button
-                  v-if="subscription.tier.value === 'free'"
-                  @click="handleUpgrade('pro')"
-                  :disabled="upgradingTier !== null"
-                  class="mt-4 w-full text-xs font-bold text-center py-2 rounded-md transition-all hover:opacity-80"
-                  style="background: var(--color-primary); color: var(--color-background)"
-                >
-                  {{ upgradingTier === 'pro' ? 'Redirecting...' : 'Upgrade to Pro' }}
-                </button>
-                <div
-                  v-else-if="subscription.tier.value === 'pro'"
-                  class="mt-4 text-xs font-bold text-center py-2 rounded-md"
-                  style="background: var(--color-primary-muted); color: var(--color-primary)"
-                >
-                  Current Plan
-                </div>
-              </div>
-
-              <!-- Max Plan -->
-              <div
-                class="rounded-lg p-4"
-                :class="
-                  subscription.tier.value === 'max'
-                    ? 'border-2 border-primary'
-                    : 'border border-white/10'
-                "
-                style="background: var(--color-background-secondary)"
-              >
-                <div
-                  class="text-xs font-bold uppercase tracking-wider mb-1"
-                  style="color: var(--color-text-tertiary)"
-                >
-                  Max
-                </div>
-                <div class="text-xl font-bold mb-3" style="color: var(--color-text-primary)">
-                  $100<span class="text-xs font-normal">/mo</span>
-                </div>
-                <ul class="space-y-1.5 text-xs" style="color: var(--color-text-secondary)">
-                  <li>$120.00/mo credits (20% bonus)</li>
-                  <li>All models incl. Frontier</li>
-                  <li>Unlimited models per prompt</li>
-                  <li>Web search</li>
-                </ul>
-                <button
-                  v-if="subscription.tier.value !== 'max'"
-                  @click="handleUpgrade('max')"
-                  :disabled="upgradingTier !== null"
-                  class="mt-4 w-full text-xs font-bold text-center py-2 rounded-md transition-all hover:opacity-80"
-                  style="background: var(--color-primary); color: var(--color-background)"
-                >
-                  {{ upgradingTier === 'max' ? 'Redirecting...' : 'Upgrade to Max' }}
-                </button>
-                <div
-                  v-else
-                  class="mt-4 text-xs font-bold text-center py-2 rounded-md"
-                  style="background: var(--color-primary-muted); color: var(--color-primary)"
-                >
-                  Current Plan
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Buy Credits -->
-          <div
-            class="rounded-lg p-6 mb-6"
-            style="
-              background: var(--color-background-secondary);
-              border: 1px solid var(--color-border);
-            "
-          >
-            <h3 class="text-sm font-bold mb-2" style="color: var(--color-text-primary)">
-              Buy Credits
-            </h3>
-            <p class="text-xs mb-4" style="color: var(--color-text-tertiary)">
-              Prepaid credits roll over and never expire. Use them when your monthly credits run
-              out.
-            </p>
-            <template v-if="subscription.tier.value !== 'free'">
-              <div class="flex gap-2 mb-3">
-                <button
-                  v-for="amount in [500, 1000, 2000]"
-                  :key="amount"
-                  @click="handleBuyCredits(amount)"
-                  :disabled="isBuyingCredits"
-                  class="btn-material px-4 py-2 text-sm font-semibold flex-1"
-                >
-                  ${{ (amount / 100).toFixed(0) }}
-                </button>
-              </div>
-              <div class="flex gap-2">
-                <input
-                  v-model.number="customTopupAmount"
-                  type="number"
-                  min="5"
-                  max="500"
-                  placeholder="Custom amount ($)"
-                  class="input-material flex-1 text-sm"
-                />
-                <button
-                  @click="handleCustomTopup"
-                  :disabled="isBuyingCredits || !customTopupAmount || customTopupAmount < 5"
-                  class="btn-material px-4 py-2 text-sm font-semibold"
-                  :style="
-                    !customTopupAmount || customTopupAmount < 5
-                      ? 'opacity: 0.5; cursor: not-allowed;'
-                      : 'background: var(--color-primary-muted); color: var(--color-primary); border-color: var(--color-primary);'
-                  "
-                >
-                  Buy
-                </button>
-              </div>
-            </template>
-            <div
-              v-else
-              class="rounded-md p-3"
-              style="background: rgba(249, 115, 22, 0.1); border: 1px solid rgba(249, 115, 22, 0.3)"
-            >
-              <p class="text-xs font-medium" style="color: rgb(249, 115, 22)">
-                Upgrade to Pro or Max to purchase prepaid credits.
-              </p>
-            </div>
-          </div>
-
-          <!-- Manage Billing -->
-          <button
-            v-if="subscription.tier.value !== 'free'"
-            @click="handleManageBilling"
-            class="btn-material w-full py-3 text-sm font-semibold"
-            style="
-              background: var(--color-primary-muted);
-              color: var(--color-primary);
-              border-color: var(--color-primary);
-            "
-          >
-            Manage Billing
-          </button>
-        </div>
-      </div>
-
-      <!-- Models Tab (Read-Only Catalog) -->
-      <div v-if="activeTab === 'models'" class="flex-1 overflow-y-auto p-8">
-        <div class="max-w-3xl">
-          <h2 class="text-lg font-bold mb-1" style="color: var(--color-text-primary)">
-            Model Catalog
-          </h2>
-          <p class="text-xs mb-6" style="color: var(--color-text-tertiary)">
-            {{ availableModels.length }} models available. Select models from the chat input
-            dropdown.
-          </p>
-
-          <div v-for="cat in CATEGORY_ORDER" :key="cat" class="mb-6">
-            <div class="flex items-center gap-2 mb-3">
-              <h3 class="text-sm font-bold" style="color: var(--color-text-primary)">
-                {{ CATEGORY_LABELS[cat] }}
-              </h3>
-              <span
-                v-if="!subscription.canAccessCategory(cat)"
-                class="text-[10px] font-bold px-2 py-0.5 rounded"
-                style="
-                  background: rgba(249, 115, 22, 0.2);
-                  color: rgb(249, 115, 22);
-                  border: 1px solid rgba(249, 115, 22, 0.3);
-                "
-              >
-                {{ CATEGORY_MIN_TIER[cat] === 'pro' ? 'Pro+' : 'Max' }}
+            <div class="flex justify-between items-baseline">
+              <span class="text-[13px]" style="color: var(--color-text-secondary)">
+                Prepaid credits
+              </span>
+              <span class="text-[13px] font-medium tabular-nums">
+                ${{ subscription.displayBalance.value.prepaid }}
               </span>
             </div>
 
             <div
-              v-if="!subscription.canAccessCategory(cat)"
-              class="rounded-lg p-4 mb-3"
-              style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--color-border)"
+              class="pt-4 border-t flex justify-between items-baseline"
+              style="border-color: var(--color-border)"
             >
-              <p class="text-xs font-medium" style="color: var(--color-text-tertiary)">
-                Upgrade to {{ CATEGORY_MIN_TIER[cat] === 'pro' ? 'Pro' : 'Max' }} to access
-                {{ CATEGORY_LABELS[cat].toLowerCase() }} models.
-              </p>
-            </div>
-
-            <div
-              class="grid grid-cols-2 gap-3"
-              :class="{ 'opacity-40': !subscription.canAccessCategory(cat) }"
-            >
-              <div
-                v-for="model in modelsInCategory(cat)"
-                :key="model.id"
-                class="p-4 rounded-lg"
-                style="
-                  background: var(--color-background-secondary);
-                  border: 1px solid var(--color-border);
-                "
-              >
-                <div class="flex items-center gap-2 mb-1">
-                  <h4 class="text-sm font-bold truncate" style="color: var(--color-text-primary)">
-                    {{ model.name }}
-                  </h4>
-                </div>
-                <p class="text-xs mb-2 truncate" style="color: var(--color-text-tertiary)">
-                  {{ model.provider }}
-                </p>
-                <div class="flex flex-wrap gap-2 text-xs" style="color: var(--color-text-tertiary)">
-                  <span>{{ formatContextLength(model.contextLength) }} ctx</span>
-                  <span
-                    >${{ formatPrice(model.pricing.prompt) }}/${{
-                      formatPrice(model.pricing.completion)
-                    }}
-                    /1M</span
-                  >
-                </div>
-              </div>
+              <span class="text-[13px] font-medium">Total</span>
+              <span class="text-base font-semibold tabular-nums">
+                ${{ subscription.displayBalance.value.total }}
+              </span>
             </div>
           </div>
+        </section>
 
-          <!-- Refresh -->
-          <div class="mt-4 pt-4 border-t" style="border-color: var(--color-border)">
-            <button
-              @click="handleRefreshModels"
-              :disabled="isRefreshingModels"
-              class="btn-material w-full py-3 text-sm font-semibold flex items-center justify-center gap-2"
+        <section>
+          <h2 class="section-title mb-4">Plans</h2>
+          <div class="grid grid-cols-3 gap-3">
+            <div
+              v-for="plan in plans"
+              :key="plan.id"
+              class="card-material p-4 flex flex-col"
               :style="
-                isRefreshingModels
-                  ? 'opacity: 0.6; cursor: not-allowed;'
-                  : 'background: var(--color-primary-muted); color: var(--color-primary); border-color: var(--color-primary);'
+                subscription.tier.value === plan.id
+                  ? 'border-color: var(--color-border-strong)'
+                  : undefined
               "
             >
-              <PhArrowsClockwise v-if="!isRefreshingModels" :size="16" />
-              <PhCircleNotch v-if="isRefreshingModels" class="animate-spin" :size="16" />
-              {{ isRefreshingModels ? 'Refreshing...' : 'Refresh Model List' }}
-            </button>
-            <p
+              <div class="flex items-center justify-between mb-1">
+                <span class="text-[13px] font-semibold">{{ plan.name }}</span>
+                <span v-if="subscription.tier.value === plan.id" class="pill">Current</span>
+              </div>
+              <div class="text-xl font-semibold mb-3 tabular-nums">
+                {{ plan.price
+                }}<span class="text-xs font-normal" style="color: var(--color-text-tertiary)"
+                  >/mo</span
+                >
+              </div>
+              <ul
+                class="flex flex-col gap-1.5 text-xs mb-4"
+                style="color: var(--color-text-secondary)"
+              >
+                <li v-for="feature in plan.features" :key="feature">{{ feature }}</li>
+              </ul>
+              <button
+                v-if="plan.id !== 'free' && canUpgradeTo(plan.id)"
+                type="button"
+                class="mt-auto w-full"
+                :class="plan.id === nextTier ? 'btn-primary' : 'btn-material'"
+                :disabled="upgradingTier !== null"
+                @click="handleUpgrade(plan.id)"
+              >
+                {{ upgradingTier === plan.id ? 'Redirecting...' : `Upgrade to ${plan.name}` }}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <h2 class="section-title mb-1">Buy credits</h2>
+          <p class="text-xs mb-4" style="color: var(--color-text-tertiary)">
+            Prepaid credits never expire. They are used after your monthly credits run out.
+          </p>
+          <template v-if="subscription.tier.value !== 'free'">
+            <div class="flex gap-2 mb-2">
+              <button
+                v-for="amount in [500, 1000, 2000]"
+                :key="amount"
+                type="button"
+                class="btn-material flex-1"
+                :disabled="isBuyingCredits"
+                @click="handleBuyCredits(amount)"
+              >
+                ${{ amount / 100 }}
+              </button>
+            </div>
+            <div class="flex gap-2">
+              <input
+                v-model.number="customTopupAmount"
+                type="number"
+                :min="MIN_TOPUP_DOLLARS"
+                :max="MAX_TOPUP_DOLLARS"
+                :placeholder="`Other amount, $${MIN_TOPUP_DOLLARS} to $${MAX_TOPUP_DOLLARS}`"
+                class="input-material flex-1"
+                @keyup.enter="handleCustomTopup"
+              />
+              <button
+                type="button"
+                class="btn-material"
+                :disabled="isBuyingCredits || !isCustomTopupValid"
+                @click="handleCustomTopup"
+              >
+                Buy
+              </button>
+            </div>
+          </template>
+          <p v-else class="text-[13px]" style="color: var(--color-text-secondary)">
+            Upgrade to Pro or Max to buy prepaid credits.
+          </p>
+        </section>
+      </div>
+
+      <div v-if="activeTab === 'models'" class="max-w-3xl px-10 py-8">
+        <div class="flex items-center justify-between mb-6">
+          <div class="flex items-baseline gap-2">
+            <h2 class="section-title">Models</h2>
+            <span class="text-xs tabular-nums" style="color: var(--color-text-tertiary)">
+              {{ availableModels.length }}
+            </span>
+          </div>
+          <div class="flex items-center gap-3">
+            <span
               v-if="props.settings.lastModelRefresh"
-              class="text-[10px] text-center mt-2"
+              class="text-xs"
               style="color: var(--color-text-tertiary)"
             >
-              Last refreshed {{ formatLastRefresh() }}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <!-- Account Tab -->
-      <div v-if="activeTab === 'account'" class="flex-1 overflow-y-auto p-8">
-        <div class="max-w-2xl">
-          <!-- Signed-in user (non-anonymous) -->
-          <div v-if="currentUser && !currentUser.isAnonymous" class="mb-8">
-            <h2 class="text-lg font-bold mb-4" style="color: var(--color-text-primary)">
-              Account Information
-            </h2>
-
-            <div
-              class="rounded-lg p-4 mb-4"
-              style="
-                background: var(--color-background-secondary);
-                border: 1px solid var(--color-border);
-              "
-            >
-              <div class="flex items-center justify-between mb-3">
-                <span class="text-sm font-semibold" style="color: var(--color-text-tertiary)"
-                  >Email</span
-                >
-                <span class="text-sm font-medium" style="color: var(--color-text-primary)">{{
-                  currentUser.email || 'Not available'
-                }}</span>
-              </div>
-              <div v-if="currentUser.displayName" class="flex items-center justify-between">
-                <span class="text-sm font-semibold" style="color: var(--color-text-tertiary)"
-                  >Display Name</span
-                >
-                <span class="text-sm font-medium" style="color: var(--color-text-primary)">{{
-                  currentUser.displayName
-                }}</span>
-              </div>
-            </div>
-
-            <div
-              class="rounded-lg p-4 mb-6"
-              style="background: var(--color-success-bg); border: 1px solid rgba(34, 197, 94, 0.3)"
-            >
-              <p
-                class="text-xs leading-relaxed font-medium"
-                style="color: var(--color-text-primary)"
-              >
-                You are signed in. Your data is securely synced to the cloud.
-              </p>
-            </div>
-
+              Updated {{ formatLastRefresh() }}
+            </span>
             <button
-              @click="emit('logout')"
-              :disabled="isAuthenticating"
-              class="btn-material px-6 py-3 font-semibold w-full flex items-center justify-center gap-2"
-              :style="
-                isAuthenticating
-                  ? 'opacity: 0.6; cursor: not-allowed;'
-                  : 'background: var(--color-error); border-color: var(--color-error);'
-              "
+              type="button"
+              class="btn-material"
+              :disabled="isRefreshingModels"
+              @click="handleRefreshModels"
             >
-              <PhSignOut :size="18" />
-              {{ isAuthenticating ? 'Signing out...' : 'Sign Out' }}
+              <span v-if="isRefreshingModels" class="spinner"></span>
+              <PhArrowsClockwise v-else :size="14" />
+              Refresh
             </button>
           </div>
+        </div>
 
-          <!-- Anonymous or not signed in -->
-          <div v-else class="mb-8">
-            <div
-              class="rounded-lg p-6 text-center"
-              style="
-                background: var(--color-background-secondary);
-                border: 1px solid var(--color-border);
-              "
-            >
-              <PhUser class="mx-auto mb-4" :size="48" style="color: var(--color-text-tertiary)" />
-              <p class="text-sm font-medium mb-2" style="color: var(--color-text-primary)">
-                Not signed in
-              </p>
-              <p class="text-xs" style="color: var(--color-text-tertiary)">
-                Sign in with Google to sync your data across devices and keep your conversations
-                safe.
-              </p>
+        <section v-for="cat in CATEGORY_ORDER" :key="cat" class="mb-8">
+          <div class="flex items-center gap-2 mb-3">
+            <h3 class="text-[13px] font-semibold">{{ CATEGORY_LABELS[cat] }}</h3>
+            <span v-if="!subscription.canAccessCategory(cat)" class="pill">
+              <PhLock :size="11" />
+              {{ CATEGORY_MIN_TIER[cat] === 'pro' ? 'Pro' : 'Max' }}
+            </span>
+          </div>
+
+          <div
+            class="grid grid-cols-2 gap-2"
+            :class="{ 'opacity-50': !subscription.canAccessCategory(cat) }"
+          >
+            <div v-for="model in modelsInCategory(cat)" :key="model.id" class="card-material p-3">
+              <div class="text-[13px] font-medium truncate">{{ model.name }}</div>
+              <div
+                class="flex justify-between gap-2 text-xs mt-1"
+                style="color: var(--color-text-tertiary)"
+              >
+                <span class="truncate">{{ model.provider }}</span>
+                <span class="shrink-0 tabular-nums">
+                  {{ formatContextLength(model.contextLength) }} · ${{
+                    formatPrice(model.pricing.prompt)
+                  }}
+                  / ${{ formatPrice(model.pricing.completion) }}
+                  per 1M
+                </span>
+              </div>
             </div>
           </div>
+        </section>
+      </div>
+
+      <div v-if="activeTab === 'account'" class="max-w-2xl px-10 py-8">
+        <h2 class="section-title mb-4">Account</h2>
+        <template v-if="currentUser && !currentUser.isAnonymous">
+          <div class="card-material mb-4">
+            <div class="account-row">
+              <span style="color: var(--color-text-secondary)">Email</span>
+              <span>{{ currentUser.email || 'Not available' }}</span>
+            </div>
+            <div v-if="currentUser.displayName" class="account-row">
+              <span style="color: var(--color-text-secondary)">Name</span>
+              <span>{{ currentUser.displayName }}</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn-material"
+            :disabled="isAuthenticating"
+            @click="emit('logout')"
+          >
+            <PhSignOut :size="14" />
+            {{ isAuthenticating ? 'Signing out...' : 'Sign out' }}
+          </button>
+        </template>
+        <div v-else class="card-material p-4">
+          <p class="text-[13px] font-medium mb-1">Not signed in</p>
+          <p class="text-xs" style="color: var(--color-text-tertiary)">
+            Sign in with Google to sync your chats across devices.
+          </p>
         </div>
       </div>
-    </div>
+    </main>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import type { Settings, LLMModel, ModelCategory } from '../types';
+import type { Settings, LLMModel, ModelCategory, SubscriptionTier } from '../types';
 import { CATEGORY_ORDER, CATEGORY_LABELS, CATEGORY_MIN_TIER } from '../types';
 import { useSubscription } from '../composables/useSubscription';
 import { sortModels } from '../services/openrouter';
-import {
-  PhArrowLeft,
-  PhArrowsClockwise,
-  PhCircleNotch,
-  PhSignOut,
-  PhUser,
-} from '@phosphor-icons/vue';
+import { PhArrowLeft, PhArrowsClockwise, PhLock, PhSignOut } from '@phosphor-icons/vue';
 
 interface Props {
   settings: Settings;
@@ -551,41 +306,89 @@ const emit = defineEmits<Emits>();
 
 const subscription = useSubscription();
 
-const tabs: Array<{ id: 'plan' | 'models' | 'account'; name: string }> = [
-  { id: 'plan', name: 'Plan & Usage' },
+type TabId = 'plan' | 'models' | 'account';
+
+const tabs: Array<{ id: TabId; name: string }> = [
+  { id: 'plan', name: 'Plan and usage' },
   { id: 'models', name: 'Models' },
   { id: 'account', name: 'Account' },
 ];
 
-const activeTab = ref<'plan' | 'models' | 'account'>('plan');
+const plans: Array<{ id: SubscriptionTier; name: string; price: string; features: string[] }> = [
+  {
+    id: 'free',
+    name: 'Free',
+    price: '$0',
+    features: ['$2 in credits each month', 'Budget models', '2 models per prompt'],
+  },
+  {
+    id: 'pro',
+    name: 'Pro',
+    price: '$20',
+    features: [
+      '$20 in credits each month',
+      'Budget, standard and premium models',
+      '5 models per prompt',
+      'Web search',
+    ],
+  },
+  {
+    id: 'max',
+    name: 'Max',
+    price: '$100',
+    features: [
+      '$120 in credits each month',
+      'All models, including frontier',
+      'Unlimited models per prompt',
+      'Web search',
+    ],
+  },
+];
 
-// Models state
+const TIER_RANK: Record<SubscriptionTier, number> = { free: 0, pro: 1, max: 2 };
+const TIER_MONTHLY_CREDITS: Record<SubscriptionTier, number> = { free: 200, pro: 2000, max: 12000 };
+const MIN_TOPUP_DOLLARS = 5;
+const MAX_TOPUP_DOLLARS = 500;
+
+const activeTab = ref<TabId>('plan');
+
 const availableModels = computed(() => subscription.availableModels.value);
 const sortedModels = computed(() => sortModels([...availableModels.value]));
 
-// Plan tab state
 const upgradingTier = ref<'pro' | 'max' | null>(null);
 const isBuyingCredits = ref(false);
 const customTopupAmount = ref<number | null>(null);
-
-// Models tab state
 const isRefreshingModels = ref(false);
 
-const tierBadgeStyle = computed(() => {
-  const styles: Record<string, string> = {
-    free: 'background: rgba(34,197,94,0.15); color: rgb(34,197,94); border: 1px solid rgba(34,197,94,0.3);',
-    pro: 'background: rgba(59,130,246,0.15); color: rgb(59,130,246); border: 1px solid rgba(59,130,246,0.3);',
-    max: 'background: rgba(168,85,247,0.15); color: rgb(168,85,247); border: 1px solid rgba(168,85,247,0.3);',
-  };
-  return styles[subscription.tier.value] || styles.free;
+const tierLabel = computed(
+  () => plans.find((p) => p.id === subscription.tier.value)?.name ?? 'Free'
+);
+
+const nextTier = computed<SubscriptionTier | null>(() => {
+  if (subscription.tier.value === 'free') return 'pro';
+  if (subscription.tier.value === 'pro') return 'max';
+  return null;
+});
+
+const isCustomTopupValid = computed(() => {
+  const amount = customTopupAmount.value;
+  return (
+    typeof amount === 'number' &&
+    Number.isFinite(amount) &&
+    amount >= MIN_TOPUP_DOLLARS &&
+    amount <= MAX_TOPUP_DOLLARS
+  );
 });
 
 const subscriptionProgressWidth = computed(() => {
-  const tierCredits: Record<string, number> = { free: 200, pro: 2000, max: 12000 };
-  const max = tierCredits[subscription.tier.value] || 200;
-  const pct = Math.min(100, (subscription.subscriptionCredits.value / max) * 100);
+  const max = TIER_MONTHLY_CREDITS[subscription.tier.value] || TIER_MONTHLY_CREDITS.free;
+  const pct = Math.max(0, Math.min(100, (subscription.subscriptionCredits.value / max) * 100));
   return `${pct}%`;
 });
+
+function canUpgradeTo(tier: SubscriptionTier): tier is 'pro' | 'max' {
+  return tier !== 'free' && TIER_RANK[tier] > TIER_RANK[subscription.tier.value];
+}
 
 function modelsInCategory(cat: ModelCategory): LLMModel[] {
   return sortedModels.value.filter((m) => m.category === cat);
@@ -600,14 +403,13 @@ function formatContextLength(length: number): string {
 function formatPrice(price: number): string {
   if (price === 0) return '0';
   if (price < 0.01) return price.toFixed(4);
-  if (price < 1) return price.toFixed(2);
   return price.toFixed(2);
 }
 
 function formatLastRefresh(): string {
-  if (!props.settings.lastModelRefresh) return 'Never';
+  if (!props.settings.lastModelRefresh) return 'never';
   const diff = Date.now() - props.settings.lastModelRefresh;
-  if (diff < 60000) return 'Just now';
+  if (diff < 60000) return 'just now';
   if (diff < 3600000) return `${Math.floor(diff / 60000)} min ago`;
   if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
   return new Date(props.settings.lastModelRefresh).toLocaleDateString();
@@ -640,6 +442,7 @@ async function handleUpgrade(tier: 'pro' | 'max') {
 }
 
 async function handleBuyCredits(amountCents: number) {
+  if (isBuyingCredits.value) return;
   isBuyingCredits.value = true;
   try {
     await subscription.buyCredits(amountCents);
@@ -652,7 +455,7 @@ async function handleBuyCredits(amountCents: number) {
 }
 
 async function handleCustomTopup() {
-  if (!customTopupAmount.value || customTopupAmount.value < 5) return;
+  if (!isCustomTopupValid.value || customTopupAmount.value === null) return;
   await handleBuyCredits(Math.round(customTopupAmount.value * 100));
 }
 
@@ -671,16 +474,57 @@ function handleBack() {
 </script>
 
 <style scoped>
-.animate-spin {
-  animation: spin 1s linear infinite;
+.section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-primary);
 }
 
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+.settings-tab {
+  width: 100%;
+  text-align: left;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  transition:
+    background-color 0.12s var(--ease-in-out),
+    color 0.12s var(--ease-in-out);
+}
+
+.settings-tab:hover {
+  background: var(--color-background-hover);
+  color: var(--color-text-primary);
+}
+
+.settings-tab-active {
+  background: var(--color-background-hover);
+  color: var(--color-text-primary);
+  font-weight: 500;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-light);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  font-size: 13px;
+}
+
+.account-row + .account-row {
+  border-top: 1px solid var(--color-border);
 }
 </style>

@@ -2,36 +2,19 @@
   <transition name="banner-fade">
     <div
       v-if="visible && !dismissed"
-      class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] px-5 py-3 rounded-lg shadow-lg flex items-center gap-3 text-sm font-medium max-w-md"
-      style="
-        background: rgba(13, 153, 255, 0.12);
-        border: 1px solid rgba(13, 153, 255, 0.3);
-        color: var(--color-primary);
-      "
+      role="status"
+      class="floating-banner fixed bottom-4 left-1/2 -translate-x-1/2 z-[80] max-w-md"
     >
-      <PhUser :size="16" class="shrink-0" />
-      <span class="text-xs">{{ message }}</span>
+      <span class="text-[13px] flex-1">{{ message }}</span>
+      <button type="button" class="btn-primary shrink-0" @click="$emit('sign-up')">Sign in</button>
       <button
-        @click="$emit('sign-up')"
-        class="btn-material shrink-0"
-        style="
-          padding: 5px 12px;
-          font-size: 12px;
-          font-weight: 600;
-          background: var(--color-primary-muted);
-          color: var(--color-primary);
-          border-color: var(--color-primary);
-        "
-      >
-        Sign in
-      </button>
-      <button
+        type="button"
+        class="icon-btn shrink-0"
+        style="width: 26px; height: 26px"
+        aria-label="Dismiss"
         @click="dismissed = true"
-        class="shrink-0 opacity-60 hover:opacity-100 transition-opacity"
-        style="color: inherit"
-        title="Dismiss"
       >
-        &times;
+        <PhX :size="14" />
       </button>
     </div>
   </transition>
@@ -39,7 +22,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
-import { PhUser } from '@phosphor-icons/vue';
+import { PhX } from '@phosphor-icons/vue';
 
 defineProps<{
   visible: boolean;
@@ -54,6 +37,18 @@ const dismissed = ref(false);
 </script>
 
 <style scoped>
+.floating-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 10px;
+  background: var(--color-background-elevated);
+  border: 1px solid var(--color-border-light);
+  box-shadow: var(--shadow-lg);
+  color: var(--color-text-primary);
+}
+
 .banner-fade-enter-active,
 .banner-fade-leave-active {
   transition:
@@ -63,6 +58,6 @@ const dismissed = ref(false);
 .banner-fade-enter-from,
 .banner-fade-leave-to {
   opacity: 0;
-  transform: translate(-50%, 8px);
+  transform: translateY(8px);
 }
 </style>

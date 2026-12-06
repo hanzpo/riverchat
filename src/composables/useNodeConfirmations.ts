@@ -1,5 +1,5 @@
 import { ref, type Ref } from 'vue';
-import type { River, Settings, LLMModel } from '../types';
+import type { River, Settings, LLMModel, MessageNode } from '../types';
 import { resolveModelIds, DEFAULT_MODEL_ID } from '../types';
 import type { ShowToast } from './useToast';
 
@@ -8,7 +8,8 @@ export interface NodeConfirmationsDeps {
   settings: Ref<Settings>;
   availableModels: Ref<LLMModel[]>;
   deleteNode: (nodeId: string) => void;
-  updateNodeContent: (nodeId: string, content: string) => void;
+  createUserNode: (content: string, parentId: string | null) => MessageNode;
+  selectNode: (nodeId: string | null) => void;
   generateAIResponse: (
     parentNodeId: string,
     model: LLMModel,
@@ -122,33 +123,41 @@ export function useNodeConfirmations(deps: NodeConfirmationsDeps) {
     const river = deps.currentRiver.value;
     if (!river || !nodeId || !newContent) return;
 
-    const node = river.nodes[nodeId];
-    if (!node) return;
+    const original = river.nodes[nodeId];
+    if (!original) return;
 
-    // Close the edit modal
     editConfirmation.value.isOpen = false;
+    if (newContent === original.content) return;
 
-    if (newContent !== node.content) {
-      // Delete all children first
-      const children = Object.values(river.nodes).filter((n) => n.parentId === nodeId);
-      children.forEach((child) => deps.deleteNode(child.id));
-
-      // Update node content
-      deps.updateNodeContent(nodeId, newContent);
-
-      // Generate new response
-      const editModelId = deps.settings.value.lastUsedModelId || DEFAULT_MODEL_ID;
-      const editResolved = resolveModelIds([editModelId], deps.availableModels.value);
-      const model = editResolved[0] || deps.availableModels.value[0];
-      if (model) {
-        deps.generateAIResponse(nodeId, model, false);
-        deps.showToast('Message updated, generating new response...', 'info');
-      } else {
-        deps.showToast('No models available', 'error');
-      }
-    } else {
-      deps.showToast('No changes made', 'info');
+    const ids = deps.settings.value.selectedModelIds?.length
+      ? deps.settings.value.selectedModelIds
+      : [deps.settings.value.lastUsedModelId || DEFAULT_MODEL_ID];
+    const models = resolveModelIds(ids, deps.availableModels.value);
+    if (models.length === 0 && deps.availableModels.value[0]) {
+      models.push(deps.availableModels.value[0]);
     }
+    if (models.length === 0) {
+      deps.showToast('No models available', 'error');
+      return;
+    }
+
+    const edited = deps.createUserNode(newContent, original.parentId);
+    if (original.branchMetadata) {
+      edited.branchMetadata = { ...original.branchMetadata, elaborationPrompt: newContent };
+    }
+    deps.selectNode(edited.id);
+
+    void Promise.allSettled(
+      models.map((model) => deps.generateAIResponse(edited.id, model, false))
+    ).then((results) => {
+      const failure = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (failure) {
+        deps.showToast(
+          failure.reason instanceof Error ? failure.reason.message : 'Failed to send message',
+          'error'
+        );
+      }
+    });
   }
 
   /** True when any confirmation dialog owned by this composable is open. */

@@ -4,7 +4,6 @@
     style="background: var(--color-background)"
     :data-initialized="hasInitialized || undefined"
   >
-    <!-- Floating App Title and Navigation (Top Left) -->
     <AppHeader
       v-if="!showSettings"
       :river-name="currentRiver?.name ?? null"
@@ -16,9 +15,7 @@
       @show-auth="showAuth = true"
     />
 
-    <!-- Main Content -->
     <div class="flex h-screen">
-      <!-- Left Panel: Graph Canvas -->
       <div class="flex-1 relative overflow-hidden">
         <GraphCanvas
           ref="graphCanvas"
@@ -42,7 +39,6 @@
           @selection-change="handleSelectionChange"
         />
 
-        <!-- New Root Node Button (Floating - top right) -->
         <button
           v-if="
             currentRiver &&
@@ -52,50 +48,26 @@
             !showSettings
           "
           @click="handleCreateRootNode"
-          class="fixed top-4 right-4 z-50 btn-material px-5 py-2.5 text-sm font-bold flex items-center gap-2 shadow-elevation-3"
+          class="fixed top-3 right-3 z-50 btn-material h-[44px] px-4 rounded-xl"
         >
-          <PhPlus :size="16" />
-          <span>New Root Node</span>
+          <PhPlus :size="14" />
+          New thread
         </button>
 
-        <div
-          v-if="!currentRiver"
-          class="flex items-center justify-center h-full"
-          style="background: var(--color-background)"
-        >
-          <div class="text-center">
-            <h2
-              class="text-2xl font-semibold mb-3"
-              style="color: var(--color-text-primary); letter-spacing: -0.02em"
-            >
-              Welcome to RiverChat
-            </h2>
-            <p class="text-sm mb-6 font-medium" style="color: var(--color-text-secondary)">
-              Create a new river to start your first conversation
-            </p>
-            <button
-              @click="showCreateRiver = true"
-              class="btn-material"
-              style="padding: 10px 20px; font-size: 14px; font-weight: 600"
-            >
-              + Create River
-            </button>
-          </div>
+        <div v-if="!currentRiver && !isLoading" class="flex items-center justify-center h-full">
+          <button @click="showCreateRiver = true" class="btn-primary px-4 py-2 text-sm">
+            <PhPlus :size="14" />
+            New river
+          </button>
         </div>
       </div>
 
-      <!-- Right Panel: Chat History -->
       <div
         ref="chatPanel"
         v-if="(selectedNodeId || isNewRootMode) && !hasMultipleNodesSelected && !showChatModal"
         class="flex flex-col relative"
-        :style="{
-          width: `${chatPanelWidth}px`,
-          borderLeft: '1px solid var(--color-border)',
-          background: 'var(--color-background-secondary)',
-        }"
+        :style="{ width: `${chatPanelWidth}px`, borderLeft: '1px solid var(--color-border)' }"
       >
-        <!-- Resize Handle -->
         <div class="resize-handle z-10" @mousedown="startResize"></div>
 
         <ChatHistory
@@ -117,15 +89,13 @@
       </div>
     </div>
 
-    <!-- Onboarding Tooltip -->
     <OnboardingTooltip
-      :visible="!!tour.activeTip.value && !showSettings && !showWelcome && !showOnboarding"
+      :visible="!!tour.activeTip.value && !showSettings && !showWelcome && !showOnboarding && !showChatModal"
       :tip="tour.activeTip.value"
       @dismiss="onboarding.dismissTip"
       @dismiss-all="onboarding.dismissAllTips"
     />
 
-    <!-- Auth Prompt Banner -->
     <AuthPromptBanner
       v-if="currentUser?.isAnonymous && !showAuth && !showWelcome && !showOnboarding"
       :visible="showAuthPrompt"
@@ -136,8 +106,6 @@
       "
     />
 
-    <!-- Modals -->
-    <!-- A/B tested onboarding: control = WelcomeModal, inline-chat = OnboardingModal -->
     <WelcomeModal
       v-if="onboardingVariant === 'control'"
       :is-open="showWelcome"
@@ -182,8 +150,8 @@
 
     <ConfirmationModal
       :is-open="deleteConfirmation.isOpen"
-      title="Delete Branch?"
-      message="Are you sure you want to delete this branch? All messages in this branch and its children will be permanently deleted."
+      title="Delete this branch?"
+      message="This message and every reply under it will be deleted."
       confirm-text="Delete"
       cancel-text="Cancel"
       :is-dangerous="true"
@@ -200,9 +168,9 @@
 
     <ConfirmationModal
       :is-open="deleteBatchConfirmation.isOpen"
-      title="Delete Multiple Nodes?"
-      :message="`Are you sure you want to delete ${deleteBatchConfirmation.nodeIds.length} selected nodes? All messages in these branches and their children will be permanently deleted.`"
-      confirm-text="Delete All"
+      :title="`Delete ${deleteBatchConfirmation.nodeIds.length} messages?`"
+      message="The selected messages and every reply under them will be deleted."
+      confirm-text="Delete"
       cancel-text="Cancel"
       :is-dangerous="true"
       @confirm="confirmDeleteBranchesBatch"
@@ -229,7 +197,6 @@
       @close="showChatModal = false"
     />
 
-    <!-- Auth Modal -->
     <AuthModal
       :is-open="showAuth"
       :river-count="allRivers?.length ?? 0"
@@ -238,7 +205,6 @@
       @authenticated="handleAuthenticated"
     />
 
-    <!-- Create River Modal -->
     <CreateRiverModal
       :is-open="showCreateRiver"
       @create="riverOps.createFromModal"
@@ -261,14 +227,21 @@
       @upgrade-to="handleCreditWarningUpgrade"
     />
 
-    <!-- Toast Notification (z-index scale documented in style.css) -->
-    <div v-if="toast.visible && !showSettings" class="toast z-[800]" :class="`toast-${toast.type}`">
-      {{ toast.message }}
+    <div
+      v-if="toast.visible"
+      class="toast z-[800]"
+      :class="`toast-${toast.type}`"
+      role="status"
+      aria-live="polite"
+    >
+      <PhCheckCircle v-if="toast.type === 'success'" :size="16" />
+      <PhWarningCircle v-else-if="toast.type === 'error'" :size="16" />
+      <PhInfo v-else :size="16" />
+      <span>{{ toast.message }}</span>
     </div>
 
-    <!-- Loading Overlay -->
     <div v-if="isLoading" class="loading-overlay z-[700]">
-      <div class="loading-content"><div class="loading-spinner"></div></div>
+      <div class="loading-spinner"></div>
     </div>
   </div>
 </template>
@@ -290,16 +263,14 @@ import { useOnboardingFlow } from './composables/useOnboardingFlow';
 import { useCheckoutRedirect } from './composables/useCheckoutRedirect';
 import { copyToClipboard } from './composables/useClipboard';
 import type { MessageNode, Settings } from './types';
-import { PhPlus } from '@phosphor-icons/vue';
+import { PhPlus, PhCheckCircle, PhWarningCircle, PhInfo } from '@phosphor-icons/vue';
 
-// Critical components loaded immediately
 import AppHeader from './components/AppHeader.vue';
 import GraphCanvas from './components/GraphCanvas.vue';
 import ChatHistory from './components/ChatHistory.vue';
 import EditResubmitModal from './components/EditResubmitModal.vue';
 import WelcomeModal from './components/WelcomeModal.vue';
 
-// Non-critical components lazy loaded
 const ChatModal = defineAsyncComponent(() => import('./components/ChatModal.vue'));
 const OnboardingModal = defineAsyncComponent(() => import('./components/OnboardingModal.vue'));
 const OnboardingTooltip = defineAsyncComponent(() => import('./components/OnboardingTooltip.vue'));
@@ -325,6 +296,7 @@ const {
   selectedNodeId,
   allRivers,
   isLoading,
+  saveError,
   subscription,
   createRiver,
   loadRiver,
@@ -333,9 +305,8 @@ const {
   refreshRivers,
   createUserNode,
   generateAIResponse,
-  branchFromText,
+  createBranchNode,
   deleteNode,
-  updateNodeContent,
   updateNodePosition,
   updateNodePositionsBatch,
   getPathToNode,
@@ -348,7 +319,6 @@ const {
 const analytics = usePostHog();
 const tour = useOnboardingTour();
 
-// Modal states (open/close toggles live in the useModals composable)
 const modals = useModals();
 const {
   showWelcome,
@@ -362,7 +332,6 @@ const {
   showOnboarding,
 } = modals;
 
-// App-shell UI state
 const viewingMessage = ref<MessageNode | null>(null);
 const isNewRootMode = ref(false);
 const hasMultipleNodesSelected = ref(false);
@@ -372,7 +341,10 @@ const graphCanvas = ref<InstanceType<typeof GraphCanvas> | null>(null);
 
 const { toast, showToast } = useToast();
 
-// Resizable chat panel
+watch(saveError, (message) => {
+  if (message) showToast(message, 'error');
+});
+
 const {
   panelWidth: chatPanelWidth,
   panelEl: chatPanel,
@@ -380,20 +352,16 @@ const {
   restoreSavedWidth,
 } = useResizablePanel();
 
-// Current conversation path
 const currentPath = computed(() => {
   if (!selectedNodeId.value) return [];
   return getPathToNode(selectedNodeId.value);
 });
 
-// Total message count across all rivers (for auth modal)
 const totalMessageCount = computed(() => {
   if (!allRivers.value) return 0;
   return allRivers.value.reduce((sum, r) => sum + Object.keys(r.nodes).length, 0);
 });
 
-// Authentication lifecycle (cached-auth restore, session bootstrap,
-// auth-change re-initialization, logout)
 const authLifecycle = useAuthLifecycle({
   initialize,
   clearSelectedModels: () => {
@@ -404,7 +372,6 @@ const authLifecycle = useAuthLifecycle({
 });
 const { currentUser, isAuthenticating, logout } = authLifecycle;
 
-// Message sending / resending / branching / regeneration
 const messaging = useMessaging({
   currentRiver,
   currentPath,
@@ -412,15 +379,14 @@ const messaging = useMessaging({
   settings,
   availableModels: subscription.availableModels,
   createUserNode,
+  createBranchNode,
   generateAIResponse,
-  branchFromText,
   selectNode,
   analytics,
   showToast,
   onRequireRiver: () => {
     showCreateRiver.value = true;
   },
-  // `onboarding` is declared below; these run long after setup completes
   onMessageSent: () => onboarding.recordMessageMilestones(),
   onResponsesSettled: () => onboarding.recordAIResponse(),
 });
@@ -433,7 +399,6 @@ const {
   clearPendingMessage,
 } = messaging;
 
-// River CRUD with loading state and toasts
 const riverOps = useRiverOperations({
   allRivers,
   currentRiver,
@@ -448,7 +413,6 @@ const riverOps = useRiverOperations({
 });
 const { isRiverOperationLoading } = riverOps;
 
-// New-user onboarding flow (variant selection, auto river, auth prompts)
 const onboarding = useOnboardingFlow({
   analytics,
   tour,
@@ -466,14 +430,13 @@ const onboarding = useOnboardingFlow({
 });
 const { onboardingVariant, authPromptMessage, showAuthPrompt } = onboarding;
 
-// Destructive-action confirmation dialogs (delete branch, batch delete,
-// edit & resubmit)
 const confirmations = useNodeConfirmations({
   currentRiver,
   settings,
   availableModels: subscription.availableModels,
   deleteNode,
-  updateNodeContent,
+  createUserNode,
+  selectNode,
   generateAIResponse,
   showToast,
   onBatchDeleteDone: () => {
@@ -492,7 +455,6 @@ const {
   confirmEditResubmit,
 } = confirmations;
 
-// Stripe checkout/top-up redirect handling
 const checkout = useCheckoutRedirect({
   analytics,
   showToast,
@@ -500,7 +462,6 @@ const checkout = useCheckoutRedirect({
   refreshModels: subscription.refreshModels,
 });
 
-// Update page title when river changes
 watch(
   currentRiver,
   (river) => {
@@ -513,7 +474,6 @@ watch(
   { immediate: true }
 );
 
-// Track user properties when they change
 watch(
   () => currentRiver.value,
   (river) => {
@@ -527,94 +487,72 @@ watch(
   { deep: false }
 );
 
-// Initialize app
 onMounted(async () => {
-  // Optimistic render from cached auth, then wait for a real session
-  // (anonymous sign-in if needed) so cloud function calls have a valid token
   authLifecycle.restoreCachedUser();
   await authLifecycle.ensureSession();
 
-  // Initialize the app with cached data (auth is now guaranteed to be ready)
   await initialize();
   hasInitialized.value = true;
 
-  // Listen to authentication state changes
   authLifecycle.listenForAuthChanges();
 
-  // Load saved chat panel width from session storage
   restoreSavedWidth();
 
-  // Onboarding: tour state, A/B variant, and new-user auto river
   onboarding.initFromSettings();
   onboarding.resolveVariant();
   await onboarding.startIfNewUser();
 
-  // Handle Stripe checkout redirects
   checkout.handleRedirectParams();
 
-  // Setup keyboard shortcuts (unregistered automatically on unmount)
   keyboardShortcuts.register();
-
-  // Set dark theme on body
-  document.body.className = 'dark-theme';
 });
 
-// Credit warning handler
 function handleCreditWarningUpgrade(tier: 'pro' | 'max') {
   analytics.capture('upgrade_prompt_clicked', { source: 'credit_warning', target_tier: tier });
   subscription.upgradeToTier(tier);
 }
 
-// Authentication handlers
 async function handleAuthenticated() {
-  // Close the auth modal — onAuthStateChanged will handle re-initialization
-  // (signInWithGoogle fires onAuthStateChanged before returning, so initialize()
-  // is already triggered by the time this runs)
   showAuth.value = false;
-  showToast('Successfully signed in!', 'success');
+  showToast('Signed in', 'success');
 }
 
-// Settings Management
 async function handleSaveSettings(newSettings: Settings) {
   await updateSettings(newSettings);
   showSettings.value = false;
   showToast('Settings saved', 'success');
 }
 
-// River Management
 async function handleShowRiverDashboard() {
-  // Refresh rivers to get latest node counts
   await refreshRivers(true);
   showRiverDashboard.value = true;
 }
 
-// Node Interactions
 function handleNodeDoubleClick(node: MessageNode) {
   viewingMessage.value = node;
   showMessageViewer.value = true;
 }
 
-async function handleBranchFrom(nodeId: string) {
+function handleBranchFrom(nodeId: string) {
+  isNewRootMode.value = false;
   selectNode(nodeId);
-  showToast('Branch from this node by sending a new message', 'info');
+  setTimeout(focusChatInput, 50);
 }
 
 async function handleCopyMessage(content: string) {
   if (await copyToClipboard(content)) {
-    showToast('Message copied to clipboard', 'success');
+    showToast('Copied', 'success');
   } else {
-    showToast('Failed to copy to clipboard', 'error');
+    showToast('Could not copy', 'error');
   }
 }
 
 function handleCreateRootNode() {
-  // Enter new root mode - open chat window for new conversation
   selectNode(null);
   isNewRootMode.value = true;
 }
 
 function handlePaneClick() {
-  // Hide chat when clicking on canvas
   isNewRootMode.value = false;
 }
 
@@ -623,7 +561,6 @@ function handleSelectionChange(hasMultiple: boolean) {
 }
 
 async function handleChatModelChanged(modelIds: string[]) {
-  // Persist to database immediately (bypass debounce for real-time persistence)
   await updateSettings({ selectedModelIds: modelIds }, true);
 }
 
@@ -636,13 +573,10 @@ function handlePopOutChat() {
   showChatModal.value = true;
 }
 
-// Check if any modal or overlay is currently open
 function isAnyModalOpen(): boolean {
   return modals.isAnyOpen() || confirmations.isAnyConfirmationOpen();
 }
 
-// Keyboard shortcuts (handler logic lives in useKeyboardShortcuts;
-// registered in onMounted, unregistered automatically on unmount)
 const keyboardShortcuts = useKeyboardShortcuts({
   modals,
   deleteConfirmation,
@@ -673,13 +607,11 @@ const keyboardShortcuts = useKeyboardShortcuts({
   showToast,
 });
 
-// Focus the chat input textarea (marked with data-chat-input in ChatInputArea)
 function focusChatInput() {
   const chatInput = document.querySelector<HTMLTextAreaElement>('textarea[data-chat-input]');
   chatInput?.focus();
 }
 
-// Graph control functions (using exposed Vue Flow API methods)
 function handleZoomIn() {
   graphCanvas.value?.zoomIn();
 }
@@ -699,71 +631,45 @@ function handleToggleMinimap() {
 function handleSelectAllNodes() {
   if (currentRiver.value && graphCanvas.value) {
     const count = graphCanvas.value.selectAllNodes();
-    showToast(`Selected ${count} nodes`, 'info');
+    showToast(`Selected ${count} messages`, 'info');
   }
 }
 </script>
 
 <style>
-/* Loading Overlay */
 .loading-overlay {
   position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(4px);
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.loading-content {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  background: var(--color-background);
 }
 
 .loading-spinner {
-  width: 48px;
-  height: 48px;
-  border: 4px solid rgba(255, 255, 255, 0.1);
-  border-top-color: var(--color-primary);
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--color-border-light);
+  border-top-color: var(--color-text-secondary);
   border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
+  animation: spin 0.7s linear infinite;
 }
 
 .resize-handle {
   position: absolute;
-  left: 0;
+  left: -3px;
   top: 0;
   bottom: 0;
   width: 6px;
   cursor: col-resize;
-  background: transparent;
-  transition: background-color 0.15s ease;
-  will-change: background-color;
   touch-action: none;
 }
 
-.resize-handle:hover {
-  background: var(--color-primary);
-  opacity: 0.3;
-}
-
+.resize-handle:hover,
 .resize-handle:active {
-  background: var(--color-primary);
-  opacity: 0.5;
+  background: var(--color-border-strong);
 }
 
-/* Prevent text selection during resize */
 body.resizing,
 body.resizing * {
   user-select: none !important;

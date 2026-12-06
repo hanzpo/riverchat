@@ -1,221 +1,167 @@
 <template>
   <div
-    class="card-material p-3.5 min-w-[280px] max-w-[320px] cursor-pointer transition-all duration-300 ease-material hover:-translate-y-0.5 hover:shadow-elevation-3"
+    class="river-node"
     :class="{
-      'generating-node': data.state === 'generating',
-      'border-error border-2': data.state === 'error',
-      'selected-node': selected,
-      'bg-primary/20 border-primary/30': data.type === 'user',
-      'bg-secondary/20 border-secondary/30': data.type === 'ai',
+      'is-user': data.type === 'user',
+      'is-error': data.state === 'error',
+      'is-selected': selected,
     }"
-    @click="handleClick"
-    @dblclick="handleDoubleClick"
-    @contextmenu.prevent="handleContextMenu"
   >
-    <!-- Header -->
-    <div class="flex justify-between items-center mb-2.5 gap-2">
-      <span
-        class="text-[10px] font-semibold px-2.5 py-1 rounded-md uppercase tracking-wide flex items-center gap-1.5"
-        :style="
-          data.type === 'user'
-            ? 'background: var(--color-primary-muted); color: var(--color-primary); border: 1px solid var(--color-primary);'
-            : 'background: rgba(162, 89, 255, 0.1); color: var(--color-accent); border: 1px solid var(--color-accent);'
-        "
-      >
-        <PhUser v-if="data.type === 'user'" :size="11" />
-        <PhRobot v-else :size="11" />
-        <span>{{ data.type === 'user' ? 'USER' : 'AI' }}</span>
+    <Handle type="target" :position="Position.Top" class="river-handle" />
+
+    <div class="node-head">
+      <span class="node-who">
+        <PhArrowBendDownRight v-if="data.branchMetadata" :size="12" />
+        {{ data.type === 'user' ? 'You' : (data.model?.name ?? 'Assistant') }}
       </span>
-      <span
-        v-if="data.model"
-        class="text-xs font-medium overflow-hidden text-ellipsis whitespace-nowrap"
-        style="color: var(--color-text-secondary)"
-      >
-        {{ data.model.name }}
-      </span>
+      <span v-if="data.state === 'generating'" class="spinner" aria-label="Generating"></span>
+      <PhWarningCircle
+        v-else-if="data.state === 'error'"
+        :size="14"
+        class="node-error-icon"
+        aria-label="Failed"
+      />
+      <span v-else class="node-time">{{ formatTime(data.timestamp) }}</span>
     </div>
 
-    <!-- Branch Metadata Badge -->
-    <div
-      v-if="data.branchMetadata"
-      class="mb-2.5 p-2 rounded-lg"
-      style="background: rgba(162, 89, 255, 0.1); border: 1px solid rgba(162, 89, 255, 0.3)"
-    >
-      <div
-        class="text-[8px] font-semibold uppercase tracking-wider mb-1"
-        style="color: var(--color-text-tertiary)"
-      >
-        Selected Text
-      </div>
-      <div class="text-[9px] italic line-clamp-2" style="color: var(--color-text-secondary)">
-        "{{ data.branchMetadata.highlightedText }}"
-      </div>
-    </div>
+    <p v-if="data.branchMetadata" class="node-quote">
+      {{ data.branchMetadata.highlightedText }}
+    </p>
 
-    <!-- Content Preview -->
-    <div
-      class="text-sm leading-relaxed mb-2.5 break-words whitespace-pre-wrap font-normal"
-      style="color: var(--color-text-primary)"
-    >
-      {{ truncateContent(data.content) }}
-      <span
-        v-if="data.state === 'generating'"
-        class="inline-block animate-blink font-bold"
-        style="color: var(--color-primary)"
-        >▊</span
-      >
-    </div>
+    <p v-if="preview" class="node-text">{{ preview }}</p>
+    <p v-else-if="data.state === 'generating'" class="node-text node-muted">Thinking</p>
 
-    <!-- Error Badge -->
-    <div v-if="data.state === 'error'" class="error-badge-wrapper relative">
-      <div
-        class="px-2.5 py-1.5 rounded-md text-xs font-semibold mb-2 text-center flex items-center justify-center gap-1.5"
-        style="
-          background: var(--color-error-bg);
-          color: var(--color-error);
-          border: 1px solid var(--color-error);
-        "
-      >
-        <PhWarning :size="12" />
-        <span>Error</span>
-      </div>
-      <div v-if="data.error" class="error-tooltip">{{ data.error }}</div>
-    </div>
+    <p v-if="data.state === 'error' && data.error" class="node-error" :title="data.error">
+      {{ data.error }}
+    </p>
 
-    <!-- Timestamp -->
-    <div class="text-xs text-right font-medium" style="color: var(--color-text-tertiary)">
-      {{ formatTime(data.timestamp) }}
-    </div>
+    <Handle type="source" :position="Position.Bottom" class="river-handle" />
   </div>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
+import { Handle, Position } from '@vue-flow/core';
+import { PhWarningCircle, PhArrowBendDownRight } from '@phosphor-icons/vue';
 import type { MessageNode } from '../types';
-import { PhUser, PhRobot, PhWarning } from '@phosphor-icons/vue';
+import { toPlainText, formatTime } from '../utils/chat';
 
-interface Props {
+const props = defineProps<{
   data: MessageNode;
   selected?: boolean;
-}
+}>();
 
-interface Emits {
-  (e: 'click', node: MessageNode): void;
-  (e: 'double-click', node: MessageNode): void;
-  (e: 'context-menu', event: MouseEvent, node: MessageNode): void;
-}
-
-const props = defineProps<Props>();
-const emit = defineEmits<Emits>();
-
-function truncateContent(content: string): string {
-  const maxLength = 150;
-  if (content.length <= maxLength) return content || '...';
-  return content.substring(0, maxLength) + '...';
-}
-
-function formatTime(timestamp: number): string {
-  const date = new Date(timestamp);
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
-function handleClick() {
-  emit('click', props.data);
-}
-
-function handleDoubleClick() {
-  emit('double-click', props.data);
-}
-
-function handleContextMenu(event: MouseEvent) {
-  emit('context-menu', event, props.data);
-}
+const preview = computed(() => toPlainText(props.data.content.slice(0, 600)));
 </script>
 
 <style scoped>
-/* Override card-material to use consistent 2px border to prevent text reflow */
-.card-material {
-  border-width: 2px !important;
+.river-node {
+  width: 300px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--color-background-secondary);
+  border: 1px solid var(--color-border);
+  cursor: pointer;
+  transition:
+    border-color 0.12s var(--ease-in-out),
+    background-color 0.12s var(--ease-in-out);
 }
 
-@keyframes blink {
-  0%,
-  50% {
-    opacity: 1;
-  }
-  51%,
-  100% {
-    opacity: 0;
-  }
+.river-node:hover {
+  border-color: var(--color-border-strong);
 }
 
-.animate-blink {
-  animation: blink 1s step-start infinite;
+.river-node.is-user {
+  background: var(--color-background-tertiary);
 }
 
-.line-clamp-1 {
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
+.river-node.is-error {
+  border-color: rgba(240, 82, 82, 0.5);
+}
+
+.river-node.is-selected {
+  border-color: var(--color-primary);
+  outline: 1px solid var(--color-primary);
+}
+
+.node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.node-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
 }
 
-.line-clamp-2 {
+.node-time {
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
+}
+
+.node-error-icon {
+  flex-shrink: 0;
+  color: var(--color-error);
+}
+
+.node-quote {
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--color-background-hover);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-style: italic;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-/* Generating node - subtle border glow instead of opacity pulse to prevent visual movement */
-.generating-node {
-  border-color: var(--color-primary) !important;
-  animation: generating-glow 2s ease-in-out infinite;
+.node-text {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text-primary);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
-@keyframes generating-glow {
-  0%,
-  100% {
-    box-shadow: 0 0 4px rgba(13, 153, 255, 0.2);
-  }
-  50% {
-    box-shadow: 0 0 12px rgba(13, 153, 255, 0.4);
-  }
+.node-muted {
+  color: var(--color-text-tertiary);
 }
 
-/* Selected node styling - prominent outline with consistent border width */
-.selected-node {
-  border-color: var(--color-primary) !important;
-  box-shadow:
-    0 0 0 4px var(--color-primary-muted),
-    0 4px 12px rgba(13, 153, 255, 0.3) !important;
-  outline: none;
-}
-
-/* Error tooltip */
-.error-tooltip {
-  display: none;
-  position: absolute;
-  bottom: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--color-background);
+.node-error {
+  margin-top: 6px;
+  font-size: 12px;
   color: var(--color-error);
-  border: 1px solid var(--color-error);
-  border-radius: 6px;
-  padding: 6px 10px;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.4;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-width: 300px;
-  width: max-content;
-  z-index: 50;
-  pointer-events: none;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
-.error-badge-wrapper:hover .error-tooltip {
-  display: block;
+.river-handle {
+  opacity: 0;
+  pointer-events: none;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  border: none;
 }
 </style>

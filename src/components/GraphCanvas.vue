@@ -2,37 +2,36 @@
   <div class="graph-canvas" ref="canvasContainer">
     <VueFlow
       v-model:nodes="flowNodes"
-      v-model:edges="flowEdges"
-      :default-zoom="1"
+      :edges="flowEdges"
+      :default-viewport="{ x: 80, y: 120, zoom: 0.9 }"
       :min-zoom="0.2"
-      :max-zoom="2"
-      :fit-view-on-init="true"
+      :max-zoom="1.5"
       :delete-key-code="null"
       @node-click="handleNodeClick"
       @node-double-click="handleNodeDoubleClick"
       @node-context-menu="handleNodeContextMenu"
       @node-drag-start="handleNodeDragStart"
-      @node-drag="handleNodeDrag"
       @node-drag-stop="handleNodeDragStop"
       @pane-click="handlePaneClick"
       @pane-context-menu="handlePaneContextMenu"
     >
-      <Background variant="dots" pattern-color="#404040" :gap="30" />
-      <Controls />
-      <MiniMap v-show="props.showMinimap !== false" />
+      <Background variant="dots" pattern-color="#2c2c2c" :gap="24" :size="1.2" />
+      <Controls :show-interactive="false" />
+      <MiniMap
+        v-show="props.showMinimap !== false"
+        :node-color="minimapNodeColor"
+        node-stroke-color="transparent"
+        :node-border-radius="6"
+        mask-color="rgba(17, 17, 17, 0.75)"
+        pannable
+        zoomable
+      />
 
       <template #node-custom="nodeProps">
-        <CustomNode
-          :data="nodeProps.data"
-          :selected="nodeProps.selected"
-          @click="handleNodeClick"
-          @double-click="handleNodeDoubleClick"
-          @context-menu="handleNodeContextMenu"
-        />
+        <CustomNode :data="nodeProps.data" :selected="nodeProps.selected" />
       </template>
     </VueFlow>
 
-    <!-- Selection Rectangle -->
     <div
       v-if="selectionBox.active"
       class="selection-rectangle z-10"
@@ -44,74 +43,73 @@
       }"
     ></div>
 
-    <!-- Context Menu -->
     <div
       v-if="contextMenu.visible"
       class="context-menu z-[300]"
-      :style="{
-        left: `${contextMenu.x}px`,
-        top: `${contextMenu.y}px`,
-      }"
+      role="menu"
+      :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
       @click="closeContextMenu"
     >
-      <!-- Pane Context Menu (when no node is selected) -->
       <template v-if="!contextMenu.node && contextMenu.selectedNodes.length === 0">
-        <div class="context-menu-item" @click="handleCreateRootNode">
+        <div class="context-menu-item" role="menuitem" @click="handleCreateRootNode">
           <PhPlus :size="16" />
-          <span>New Root Node</span>
+          <span>New thread</span>
         </div>
       </template>
 
-      <!-- Multiple Nodes Selected -->
       <template v-else-if="contextMenu.selectedNodes.length > 1">
         <div class="context-menu-item context-menu-item-header">
-          {{ contextMenu.selectedNodes.length }} Nodes Selected
+          {{ contextMenu.selectedNodes.length }} selected
         </div>
-
-        <div class="context-menu-item context-menu-item-danger" @click="handleDeleteMultipleNodes">
+        <div
+          class="context-menu-item context-menu-item-danger"
+          role="menuitem"
+          @click="handleDeleteMultipleNodes"
+        >
           <PhTrash :size="16" />
-          <span>Delete Selected Nodes</span>
+          <span>Delete</span>
         </div>
       </template>
 
-      <!-- Single Node Context Menu -->
       <template v-else>
         <div
           v-if="contextMenu.node?.type === 'user'"
           class="context-menu-item"
+          role="menuitem"
           @click="handleEditAndResubmit"
         >
           <PhPencilSimple :size="16" />
-          <span>Edit & Resubmit</span>
+          <span>Edit and resend</span>
         </div>
-
-        <div class="context-menu-item" @click="handleBranchFromHere">
+        <div class="context-menu-item" role="menuitem" @click="handleBranchFromHere">
           <PhGitBranch :size="16" />
-          <span>Branch From Here</span>
+          <span>Branch from here</span>
         </div>
-
         <div
           v-if="contextMenu.node?.type === 'ai'"
           class="context-menu-item"
+          role="menuitem"
           @click="handleRegenerateResponse"
         >
           <PhArrowClockwise :size="16" />
-          <span>Regenerate Response</span>
+          <span>Regenerate</span>
         </div>
-
-        <div class="context-menu-item" @click="handleCopyMessage">
+        <div class="context-menu-item" role="menuitem" @click="handleCopyMessage">
           <PhCopy :size="16" />
-          <span>Copy Message</span>
+          <span>Copy</span>
         </div>
-
-        <div class="context-menu-item" @click="handleViewFull">
-          <PhEye :size="16" />
-          <span>View Full Message</span>
+        <div class="context-menu-item" role="menuitem" @click="handleViewFull">
+          <PhArrowsOut :size="16" />
+          <span>Open full message</span>
         </div>
-
-        <div class="context-menu-item context-menu-item-danger" @click="handleDeleteBranch">
+        <div class="context-menu-separator"></div>
+        <div
+          class="context-menu-item context-menu-item-danger"
+          role="menuitem"
+          @click="handleDeleteBranch"
+        >
           <PhTrash :size="16" />
-          <span>Delete Branch</span>
+          <span>Delete branch</span>
         </div>
       </template>
     </div>
@@ -133,11 +131,10 @@ import {
   PhGitBranch,
   PhArrowClockwise,
   PhCopy,
-  PhEye,
+  PhArrowsOut,
 } from '@phosphor-icons/vue';
 import CustomNode from './CustomNode.vue';
 
-// Import Vue Flow styles
 import '@vue-flow/core/dist/style.css';
 import '@vue-flow/core/dist/theme-default.css';
 import '@vue-flow/controls/dist/style.css';
@@ -181,13 +178,14 @@ const {
   fitView,
   addSelectedNodes,
   findNode,
+  viewport,
+  dimensions,
+  setCenter,
 } = useVueFlow();
 
-// Track nodes being dragged to batch position updates
 const draggedNodes = ref<Set<string>>(new Set());
 const isDragging = ref(false);
 
-// Selection box state
 const canvasContainer = ref<HTMLElement | null>(null);
 const selectionBox = ref({
   active: false,
@@ -229,7 +227,6 @@ function onDocMouseMove(event: MouseEvent) {
 function onDocMouseUp(event: MouseEvent) {
   if (event.button === 2) {
     rightButtonDown = false;
-    // Show the pending context menu only if no drag happened
     if (pendingContextMenu && !isRightDragging.value && !rightDragDetected) {
       const pending = pendingContextMenu;
       pendingContextMenu = null;
@@ -244,9 +241,6 @@ function onDocMouseUp(event: MouseEvent) {
   }
 }
 
-// Watch for selection changes and emit to parent.
-// Only the selection count matters for the emitted value, so watch the
-// length instead of deep-watching every selected node object.
 watch(
   () => getSelectedNodes.value.length,
   (selectedCount) => {
@@ -262,20 +256,15 @@ const contextMenu = ref({
   selectedNodes: [] as MessageNode[],
 });
 
-// Use a ref instead of computed to avoid interfering with VueFlow's drag handling
 const flowNodes = ref<VueFlowNode[]>([]);
 
-// Function to sync flow nodes from props
 function syncFlowNodes() {
-  // Don't sync during drag to avoid interfering with VueFlow's position management
   if (isDragging.value) return;
 
   const nodeMap = props.nodes;
 
-  // Calculate positions - use stored positions when available, otherwise calculate
   const positions = calculatePositions(nodeMap, props.rootNodeId);
 
-  // Build a map of current flow nodes for easy lookup
   const currentFlowNodesMap = new Map(flowNodes.value.map((n) => [n.id, n]));
 
   const result: VueFlowNode[] = [];
@@ -283,16 +272,13 @@ function syncFlowNodes() {
   Object.values(nodeMap).forEach((node) => {
     const pos = node.position || positions[node.id] || { x: 0, y: 0 };
 
-    // Check if this node already exists in flowNodes
     const existingNode = currentFlowNodesMap.get(node.id);
 
     if (existingNode) {
-      // Update existing node in-place to preserve VueFlow's internal references
       existingNode.position = pos;
       existingNode.data = node;
       result.push(existingNode);
     } else {
-      // New node - create it
       result.push({
         id: node.id,
         type: 'custom',
@@ -305,18 +291,61 @@ function syncFlowNodes() {
   flowNodes.value = result;
 }
 
-// Watch for node additions/removals and river (re)loads, and sync.
-// A deep watch on props.nodes would re-run syncFlowNodes on every token of a
-// streaming response (node.content mutations), which is O(nodes²) per flush.
-// Node objects are shared by reference with VueFlow node data, so content,
-// state and position mutations propagate reactively without a re-sync —
-// only membership changes (key set) or a wholesale replacement of the nodes
-// object (river switch/reload) require rebuilding the flow nodes array.
 watch(() => [props.nodes, Object.keys(props.nodes).join('\n')] as const, syncFlowNodes, {
   immediate: true,
 });
 
-// Convert edges
+function revealNode(nodeId: string | null) {
+  if (!nodeId) return;
+  const node = findNode(nodeId);
+  if (!node) return;
+  const { x, y, zoom } = viewport.value;
+  const width = node.dimensions.width || 300;
+  const height = node.dimensions.height || 100;
+  const left = node.position.x * zoom + x;
+  const top = node.position.y * zoom + y;
+  const margin = 40;
+  const visible =
+    left >= margin &&
+    top >= margin &&
+    left + width * zoom <= dimensions.value.width - margin &&
+    top + height * zoom <= dimensions.value.height - margin;
+  if (!visible) {
+    setCenter(node.position.x + width / 2, node.position.y + height / 2, { zoom, duration: 250 });
+  }
+}
+
+watch(
+  () => props.selectedNodeId,
+  (id) => setTimeout(() => revealNode(id), 80),
+  { flush: 'post' }
+);
+
+function fitToNodes() {
+  if (flowNodes.value.length === 0) return;
+  setTimeout(() => fitView({ padding: 0.25, maxZoom: 1, duration: 200 }), 60);
+}
+
+watch(
+  () => props.nodes,
+  () => fitToNodes(),
+  { flush: 'post' }
+);
+
+watch(
+  () => Object.keys(props.nodes).length === 0,
+  (isEmpty, wasEmpty) => {
+    if (!isEmpty && wasEmpty) fitToNodes();
+  },
+  { flush: 'post' }
+);
+
+onMounted(fitToNodes);
+
+function minimapNodeColor(node: GraphNode): string {
+  return (node.data as MessageNode).type === 'user' ? '#4a4a4a' : '#333333';
+}
+
 const flowEdges = computed<VueFlowEdge[]>(() => {
   const result: VueFlowEdge[] = [];
 
@@ -326,11 +355,11 @@ const flowEdges = computed<VueFlowEdge[]>(() => {
         id: `${node.parentId}-${node.id}`,
         source: node.parentId,
         target: node.id,
+        type: 'smoothstep',
         animated: node.state === 'generating',
         style: {
-          stroke: node.state === 'generating' ? '#4a9eff' : 'rgba(255, 255, 255, 0.2)',
-          strokeWidth: '2.5',
-          strokeDasharray: node.state === 'generating' ? '5, 5' : '0',
+          stroke: node.state === 'generating' ? '#5a5a5a' : '#3a3a3a',
+          strokeWidth: '1.5',
         },
       });
     }
@@ -339,7 +368,6 @@ const flowEdges = computed<VueFlowEdge[]>(() => {
   return result;
 });
 
-// Enhanced layout algorithm that handles multiple root nodes
 function calculatePositions(
   nodes: Record<string, MessageNode>,
   _rootId: string | null
@@ -348,19 +376,16 @@ function calculatePositions(
 
   const ROOT_SPACING = 500; // Space between different root trees
 
-  // Find all root nodes (nodes without parents)
   const rootNodes = Object.values(nodes).filter((n) => !n.parentId);
 
   if (rootNodes.length === 0) return positions;
 
-  // Layout each root tree
   let currentRootX = 0;
 
   rootNodes.forEach((rootNode) => {
     const treePositions = layoutTree(rootNode.id, nodes, currentRootX);
     Object.assign(positions, treePositions);
 
-    // Find the max X position used by this tree
     const maxX = Math.max(...Object.values(treePositions).map((p) => p.x));
     currentRootX = maxX + ROOT_SPACING;
   });
@@ -386,7 +411,6 @@ function layoutTree(
       y: depth * VERTICAL_SPACING,
     };
 
-    // Find children
     const children = Object.values(nodes).filter((n) => n.parentId === nodeId);
 
     let currentIndex = horizontalIndex;
@@ -402,12 +426,7 @@ function layoutTree(
   return positions;
 }
 
-// Auto-fit view disabled to avoid distracting zoom behavior
-// Users can manually zoom using the controls
-
-// Selection box handlers
 function startSelectionBox(event: MouseEvent) {
-  // Only start selection on right-click
   if (event.button !== 2) return;
 
   const rect = canvasContainer.value?.getBoundingClientRect();
@@ -425,7 +444,6 @@ function startSelectionBox(event: MouseEvent) {
     height: 0,
   };
 
-  // Add event listeners
   document.addEventListener('mousemove', updateSelectionBox);
   document.addEventListener('mouseup', endSelectionBox);
 }
@@ -449,7 +467,6 @@ function updateSelectionBox(event: MouseEvent) {
   selectionBox.value.width = maxX - minX;
   selectionBox.value.height = maxY - minY;
 
-  // If we've dragged more than 5 pixels, consider it a drag
   const dragDistance = Math.sqrt(
     Math.pow(currentX - selectionBox.value.startX, 2) +
       Math.pow(currentY - selectionBox.value.startY, 2)
@@ -480,7 +497,6 @@ function selectNodesInBox() {
   const rect = canvasContainer.value?.getBoundingClientRect();
   if (!rect) return;
 
-  // Convert selection box coordinates from screen space to flow space
   const boxMinScreen = {
     x: selectionBox.value.x,
     y: selectionBox.value.y,
@@ -490,25 +506,20 @@ function selectNodesInBox() {
     y: selectionBox.value.y + selectionBox.value.height,
   };
 
-  // Project screen coordinates to flow coordinates
   const boxMin = project(boxMinScreen);
   const boxMax = project(boxMaxScreen);
 
-  // Find node IDs within the selection box
   const nodeIdsToSelect: string[] = [];
 
   flowNodes.value.forEach((node) => {
     const nodeLeft = node.position.x;
     const nodeTop = node.position.y;
-    // Use the node's measured dimensions from Vue Flow, falling back to an
-    // approximate size if the node hasn't been measured yet.
     const graphNode = findNode(node.id);
     const nodeWidth = graphNode?.dimensions.width || 300;
     const nodeHeight = graphNode?.dimensions.height || 100;
     const nodeRight = nodeLeft + nodeWidth;
     const nodeBottom = nodeTop + nodeHeight;
 
-    // Check if node intersects with selection box
     const intersects =
       nodeLeft < boxMax.x && nodeRight > boxMin.x && nodeTop < boxMax.y && nodeBottom > boxMin.y;
 
@@ -517,7 +528,6 @@ function selectNodesInBox() {
     }
   });
 
-  // Update selection by setting the selected property on Vue Flow's nodes
   flowNodes.value.forEach((node) => {
     const graphNode = findNode(node.id);
     if (graphNode) {
@@ -526,20 +536,12 @@ function selectNodesInBox() {
   });
 }
 
-// Event handlers. These are bound both to Vue Flow events (NodeMouseEvent)
-// and to CustomNode emits (which pass the MessageNode directly).
-function handleNodeClick(event: NodeMouseEvent | MessageNode) {
-  const nodeId = 'node' in event ? event.node.id : event.id;
-  if (nodeId) {
-    emit('node-select', nodeId);
-  }
+function handleNodeClick(event: NodeMouseEvent) {
+  emit('node-select', event.node.id);
 }
 
-function handleNodeDoubleClick(event: NodeMouseEvent | MessageNode) {
-  const node = 'node' in event ? (event.node.data as MessageNode) : event;
-  if (node) {
-    emit('node-double-click', node);
-  }
+function handleNodeDoubleClick(event: NodeMouseEvent) {
+  emit('node-double-click', event.node.data as MessageNode);
 }
 
 function clampMenuPosition(
@@ -558,7 +560,6 @@ function clampMenuPosition(
 
 function handleNodeContextMenu(event: NodeMouseEvent | MouseEvent) {
   if (rightButtonDown) {
-    // Defer until mouseup to check if it was a drag
     pendingContextMenu = { type: 'node', event };
     return;
   }
@@ -566,8 +567,6 @@ function handleNodeContextMenu(event: NodeMouseEvent | MouseEvent) {
 }
 
 function showNodeContextMenu(event: NodeMouseEvent | MouseEvent) {
-  // CustomNode emits a bare MouseEvent (no node payload); Vue Flow emits
-  // a NodeMouseEvent whose `event` may be a mouse or touch event.
   const mouseEvent = event instanceof Event ? event : event.event;
   const node = event instanceof Event ? null : (event.node.data as MessageNode);
 
@@ -596,7 +595,6 @@ function handlePaneClick() {
 
 function handlePaneContextMenu(event: MouseEvent) {
   if (rightButtonDown) {
-    // Defer until mouseup to check if it was a drag
     pendingContextMenu = { type: 'pane', event };
     return;
   }
@@ -625,7 +623,6 @@ function showPaneContextMenu(mouseEvent: MouseEvent) {
 let dragBatchTimeout: ReturnType<typeof setTimeout> | null = null;
 
 function handleNodeDragStart() {
-  // Mark that dragging has started - this prevents syncFlowNodes from running
   isDragging.value = true;
   draggedNodes.value.clear();
   if (dragBatchTimeout) {
@@ -634,33 +631,20 @@ function handleNodeDragStart() {
   }
 }
 
-function handleNodeDrag() {
-  // During drag, VueFlow handles positions internally
-  // We don't need to do anything here
-}
-
 async function handleNodeDragStop(event: NodeDragEvent) {
   const nodeId = event.node?.id;
   const position = event.node?.position;
 
   if (!nodeId || !position) return;
 
-  // Get all currently selected nodes from VueFlow
   const selectedNodes = getSelectedNodes.value || [];
 
-  // If multiple nodes are selected, batch update all of them
   if (selectedNodes.length > 1) {
-    // Add this node to the dragged nodes set
     draggedNodes.value.add(nodeId);
 
-    // Use a short timeout to batch all dragStop events that arrive in
-    // the same frame, instead of waiting for every single selected node.
-    // This avoids getting stuck if VueFlow doesn't fire dragStop for
-    // all nodes (e.g., node was deselected during drag).
     if (dragBatchTimeout) clearTimeout(dragBatchTimeout);
     dragBatchTimeout = setTimeout(async () => {
       dragBatchTimeout = null;
-      // Collect positions for all selected nodes from VueFlow's current state
       const updates = selectedNodes
         .filter((node) => node.position)
         .map((node) => ({
@@ -668,22 +652,17 @@ async function handleNodeDragStop(event: NodeDragEvent) {
           position: { x: node.position!.x, y: node.position!.y },
         }));
 
-      // Emit a single batch update event
       emit('update-positions-batch', updates);
 
-      // Clear the dragged nodes set
       draggedNodes.value.clear();
 
-      // Wait for Vue to process the update before allowing sync
       await nextTick();
       await nextTick(); // Double nextTick to ensure props have propagated
       isDragging.value = false;
     }, 50);
   } else {
-    // Single node drag - update immediately
     emit('update-position', nodeId, { x: position.x, y: position.y });
 
-    // Wait for Vue to process the update before allowing sync
     await nextTick();
     await nextTick(); // Double nextTick to ensure props have propagated
     isDragging.value = false;
@@ -694,7 +673,6 @@ function closeContextMenu() {
   contextMenu.value.visible = false;
 }
 
-// Context menu actions
 function handleBranchFromHere() {
   if (contextMenu.value.node) {
     emit('branch-from', contextMenu.value.node.id);
@@ -703,7 +681,7 @@ function handleBranchFromHere() {
 
 function handleRegenerateResponse() {
   if (contextMenu.value.node?.parentId) {
-    emit('regenerate', contextMenu.value.node.parentId);
+    emit('regenerate', contextMenu.value.node.id);
   }
 }
 
@@ -721,7 +699,6 @@ function handleDeleteBranch() {
 
 function handleDeleteMultipleNodes() {
   if (contextMenu.value.selectedNodes.length > 0) {
-    // Collect all node IDs and emit as a batch
     const nodeIds = contextMenu.value.selectedNodes.map((node) => node.id);
     emit('delete-branches-batch', nodeIds);
   }
@@ -744,44 +721,32 @@ function handleCreateRootNode() {
 }
 
 function handleKeyboardDelete(event: KeyboardEvent) {
-  // Handle plain Delete or Backspace key. Modified combinations are
-  // ignored: Ctrl/Cmd+Delete is handled by the app-level keyboard
-  // shortcuts (useKeyboardShortcuts) for the app-selected node, and
-  // handling it here too used to open two confirmation dialogs at once.
   if (
     (event.key === 'Delete' || event.key === 'Backspace') &&
     !event.ctrlKey &&
     !event.metaKey &&
     !event.altKey
   ) {
-    // Check if user is typing in an input field
     const target = event.target as HTMLElement;
     const isTyping =
       target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
 
     if (isTyping) {
-      // Don't interfere with typing
       return;
     }
 
-    // Get currently selected nodes
     const selectedNodes = getSelectedNodes.value || [];
 
     if (selectedNodes.length > 0) {
-      // Prevent default browser behavior
       event.preventDefault();
 
-      // Extract node IDs from selected nodes
       const nodeIds = selectedNodes.map((node) => node.id);
 
-      // Emit the batch delete event to trigger the proper deletion flow
-      // This will show the confirmation dialog and properly delete nodes with descendants
       emit('delete-branches-batch', nodeIds);
     }
   }
 }
 
-// Close context menu on click outside
 function handleClickOutside(event: MouseEvent) {
   const target = event.target as HTMLElement;
   if (!target.closest('.context-menu')) {
@@ -789,55 +754,42 @@ function handleClickOutside(event: MouseEvent) {
   }
 }
 
-// Setup selection box on pane
-// We need to detect right-click on the pane to start selection box
 let selectionPaneElement: Element | null = null;
 
 onMounted(() => {
-  // Add click listener for closing context menu
   window.addEventListener('click', handleClickOutside);
 
-  // Add keyboard listener for node deletion
   window.addEventListener('keydown', handleKeyboardDelete);
 
-  // Track right-click drag globally (capture phase to fire before Vue Flow)
   document.addEventListener('mousedown', onDocMouseDown, true);
   document.addEventListener('mousemove', onDocMouseMove, true);
   document.addEventListener('mouseup', onDocMouseUp, true);
 
-  // Find the Vue Flow pane element
   selectionPaneElement = document.querySelector('.vue-flow__pane');
   selectionPaneElement?.addEventListener('mousedown', startSelectionBox as EventListener);
 });
 
 onUnmounted(() => {
-  // Remove click listener
   window.removeEventListener('click', handleClickOutside);
 
-  // Remove keyboard listener
   window.removeEventListener('keydown', handleKeyboardDelete);
 
-  // Remove right-click drag tracking
   document.removeEventListener('mousedown', onDocMouseDown, true);
   document.removeEventListener('mousemove', onDocMouseMove, true);
   document.removeEventListener('mouseup', onDocMouseUp, true);
 
-  // Remove the pane selection listener (safe even if it was never attached)
   selectionPaneElement?.removeEventListener('mousedown', startSelectionBox as EventListener);
   selectionPaneElement = null;
 
-  // Clean up any lingering event listeners
   document.removeEventListener('mousemove', updateSelectionBox);
   document.removeEventListener('mouseup', endSelectionBox);
 
-  // Cancel any pending drag batch timeout
   if (dragBatchTimeout) {
     clearTimeout(dragBatchTimeout);
     dragBatchTimeout = null;
   }
 });
 
-// Expose methods for parent component to call via ref
 defineExpose({
   zoomIn: () => zoomIn(),
   zoomOut: () => zoomOut(),
@@ -857,69 +809,66 @@ defineExpose({
   width: 100%;
   height: 100%;
   position: relative;
-  background: #0e0e0e;
-}
-
-:deep(.vue-flow__background) {
-  background-color: #0e0e0e;
+  background: var(--color-background);
 }
 
 :deep(.vue-flow__minimap) {
-  background: rgba(10, 10, 10, 0.95);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 8px;
-}
-
-:deep(.vue-flow__minimap-node) {
-  fill: rgba(74, 158, 255, 0.4);
-  stroke: rgba(74, 158, 255, 0.6);
-  stroke-width: 2;
+  background: var(--color-background-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  overflow: hidden;
 }
 
 :deep(.vue-flow__controls) {
-  background: rgba(10, 10, 10, 0.95);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 8px;
-  box-shadow:
-    0 3px 6px rgba(0, 0, 0, 0.15),
-    0 2px 4px rgba(0, 0, 0, 0.12);
+  background: var(--color-background-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: none;
 }
 
 :deep(.vue-flow__controls-button) {
+  width: 30px;
+  height: 30px;
   background: transparent;
   border: none;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
-  color: rgba(255, 255, 255, 0.9);
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  font-weight: 600;
-}
-
-:deep(.vue-flow__controls-button svg) {
-  fill: rgba(255, 255, 255, 0.9);
-  max-width: 16px;
-  max-height: 16px;
-}
-
-:deep(.vue-flow__controls-button:hover) {
-  background: rgba(74, 158, 255, 0.15);
-  color: rgba(255, 255, 255, 1);
-}
-
-:deep(.vue-flow__controls-button:hover svg) {
-  fill: rgba(255, 255, 255, 1);
+  border-bottom: 1px solid var(--color-border);
+  transition: background-color 0.12s var(--ease-in-out);
 }
 
 :deep(.vue-flow__controls-button:last-child) {
   border-bottom: none;
 }
 
+:deep(.vue-flow__controls-button svg) {
+  fill: var(--color-text-secondary);
+  max-width: 12px;
+  max-height: 12px;
+}
+
+:deep(.vue-flow__controls-button:hover) {
+  background: var(--color-background-hover);
+}
+
+:deep(.vue-flow__controls-button:hover svg) {
+  fill: var(--color-text-primary);
+}
+
+:deep(.vue-flow__node-custom) {
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 12px;
+}
+
+:deep(.vue-flow__edge-path) {
+  stroke-linecap: round;
+}
+
 .selection-rectangle {
   position: absolute;
-  border: 2px solid rgba(74, 158, 255, 0.8);
-  background: rgba(74, 158, 255, 0.15);
+  border: 1px solid var(--color-primary);
+  background: var(--color-primary-muted);
   pointer-events: none;
-  backdrop-filter: blur(2px);
 }
 </style>

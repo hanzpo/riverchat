@@ -3,37 +3,31 @@
     <div
       ref="modalEl"
       tabindex="-1"
-      role="dialog"
+      role="alertdialog"
       aria-modal="true"
       aria-labelledby="confirmation-modal-title"
-      class="modal-content w-[450px] p-7"
+      aria-describedby="confirmation-modal-message"
+      class="modal-content w-[420px] p-6"
     >
-      <h3
-        id="confirmation-modal-title"
-        class="text-lg font-semibold mb-3"
-        style="color: var(--color-text-primary); letter-spacing: -0.01em"
-      >
+      <h2 id="confirmation-modal-title" class="text-base font-semibold mb-1">
         {{ title }}
-      </h3>
+      </h2>
       <p
-        class="text-sm leading-relaxed mb-6 font-medium"
+        id="confirmation-modal-message"
+        class="text-[13px] leading-relaxed mb-5"
         style="color: var(--color-text-secondary)"
       >
         {{ message }}
       </p>
 
-      <div class="flex justify-end gap-3">
-        <button @click="emit('close')" class="btn-material" style="padding: 8px 16px">
+      <div class="flex justify-end gap-2">
+        <button type="button" class="btn-material" @click="emit('close')">
           {{ cancelText }}
         </button>
         <button
+          type="button"
+          :class="isDangerous ? 'btn-danger' : 'btn-primary'"
           @click="handleConfirm"
-          class="btn-material"
-          :style="
-            isDangerous
-              ? 'padding: 8px 16px; font-weight: 600; background: var(--color-error-bg); color: var(--color-error); border-color: var(--color-error);'
-              : 'padding: 8px 16px; font-weight: 600; background: var(--color-primary-muted); color: var(--color-primary); border-color: var(--color-primary);'
-          "
         >
           {{ confirmText }}
         </button>

@@ -6,48 +6,29 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="create-river-modal-title"
-      class="modal-content w-[450px] p-7"
+      class="modal-content w-[420px] p-6"
     >
-      <h3
-        id="create-river-modal-title"
-        class="text-lg font-semibold mb-3"
-        style="color: var(--color-text-primary); letter-spacing: -0.01em"
-      >
-        Create a New River
-      </h3>
-      <p
-        class="text-sm leading-relaxed mb-4 font-medium"
-        style="color: var(--color-text-secondary)"
-      >
-        Give your river a name to get started.
-      </p>
+      <h2 id="create-river-modal-title" class="text-base font-semibold mb-4">New river</h2>
 
       <input
         ref="nameInput"
         v-model="riverName"
         type="text"
-        placeholder="Enter river name..."
-        class="input-material w-full mb-6"
+        placeholder="Name"
+        aria-label="River name"
+        class="input-material mb-5"
         @keyup.enter="handleCreate"
       />
 
-      <div class="flex justify-end gap-3">
-        <button @click="emit('close')" class="btn-material" style="padding: 8px 16px">
-          Cancel
-        </button>
+      <div class="flex justify-end gap-2">
+        <button type="button" class="btn-material" @click="emit('close')">Cancel</button>
         <button
-          @click="handleCreate"
+          type="button"
+          class="btn-primary"
           :disabled="!riverName.trim()"
-          class="btn-material"
-          style="
-            padding: 8px 16px;
-            font-weight: 600;
-            background: var(--color-primary-muted);
-            color: var(--color-primary);
-            border-color: var(--color-primary);
-          "
+          @click="handleCreate"
         >
-          Create
+          Create river
         </button>
       </div>
     </div>
@@ -75,7 +56,6 @@ const nameInput = ref<HTMLInputElement | null>(null);
 const modalEl = ref<HTMLElement | null>(null);
 useModalA11y(() => props.isOpen, modalEl);
 
-// Auto-focus and reset when modal opens
 watch(
   () => props.isOpen,
   (open) => {

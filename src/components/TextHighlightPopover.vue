@@ -8,17 +8,21 @@
     }"
   >
     <button
+      type="button"
       class="popover-button"
+      title="Start a new branch with this text as context"
       @click.stop="$emit('branch')"
       @mousedown.stop
-      title="Create a new branch with this text as context"
     >
-      <span class="label">Branch with Selection</span>
+      <PhGitBranch :size="14" />
+      Branch from selection
     </button>
   </div>
 </template>
 
 <script setup lang="ts">
+import { PhGitBranch } from '@phosphor-icons/vue';
+
 interface Props {
   visible: boolean;
   position: { x: number; y: number };
@@ -36,64 +40,30 @@ defineEmits<Emits>();
 .text-highlight-popover {
   position: fixed;
   display: flex;
-  gap: 4px;
   background: var(--color-background-elevated);
-  backdrop-filter: blur(16px);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-light);
   border-radius: 8px;
-  padding: 6px;
-  box-shadow: var(--shadow-xl);
-  animation: popover-appear 0.15s var(--ease-in-out);
-  transform: translateY(-100%) translateY(-12px);
-}
-
-@keyframes popover-appear {
-  from {
-    opacity: 0;
-    transform: translateY(-100%) translateY(-6px) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(-100%) translateY(-12px) scale(1);
-  }
+  padding: 3px;
+  box-shadow: var(--shadow-lg);
+  transform: translateY(-100%) translateY(-8px);
+  animation: var(--animate-fadeIn);
 }
 
 .popover-button {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 12px;
-  background: var(--color-primary-muted);
-  border: 1px solid var(--color-primary);
-  border-radius: 8px;
-  color: var(--color-primary);
+  padding: 5px 10px;
+  border-radius: 6px;
   font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s var(--ease-in-out);
+  font-weight: 500;
+  color: var(--color-text-primary);
   white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s var(--ease-in-out);
 }
 
 .popover-button:hover {
-  background: rgba(13, 153, 255, 0.25);
-  border-color: var(--color-primary-hover);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px var(--color-primary-muted);
-}
-
-.popover-button:active {
-  transform: translateY(0);
-}
-
-.popover-button .icon {
-  font-size: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.popover-button .label {
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  background: var(--color-background-hover);
 }
 </style>

@@ -1,6 +1,5 @@
 <template>
-  <div class="flex flex-col h-full relative" style="background: var(--color-background-secondary)">
-    <!-- Text Highlight Popover (render at top level for proper positioning) -->
+  <div class="chat" :class="`chat-${layout}`">
     <Teleport to="body">
       <TextHighlightPopover
         :visible="highlightPopover.visible"
@@ -9,241 +8,95 @@
       />
     </Teleport>
 
-    <!-- Floating Title Label -->
-    <div
-      class="absolute top-4 left-4 z-10 px-3 py-2 rounded-lg shadow-lg"
-      style="background: var(--color-background); border: 1px solid var(--color-border)"
-    >
-      <h2
-        class="text-xs font-semibold"
-        style="color: var(--color-text-primary); letter-spacing: -0.01em"
-      >
-        {{ isNewRootMode ? 'New Thread' : 'Chat' }}
-      </h2>
-    </div>
-
-    <!-- Floating Message Count -->
-    <div
-      v-if="!isNewRootMode"
-      class="absolute top-4 left-1/2 transform -translate-x-1/2 z-10 px-3 py-2 rounded-lg shadow-lg"
-      style="background: var(--color-background); border: 1px solid var(--color-border)"
-    >
-      <div class="text-[10px] font-medium" style="color: var(--color-text-tertiary)">
-        {{ path.length }} message{{ path.length !== 1 ? 's' : '' }}
-      </div>
-    </div>
-
-    <!-- Floating Action Buttons -->
-    <div class="absolute top-4 right-4 z-10 flex gap-2">
-      <button
-        @click="$emit('pop-out')"
-        class="p-2 rounded-lg transition-all shadow-lg hover:opacity-80"
-        style="
-          background: var(--color-background);
-          border: 1px solid var(--color-border);
-          color: var(--color-text-secondary);
-          cursor: pointer;
-        "
-        title="Pop out chat"
-      >
-        <PhArrowSquareOut :size="16" />
+    <header class="chat-header">
+      <button v-if="layout === 'full'" class="btn-ghost" @click="$emit('close')">
+        <PhArrowLeft :size="14" />
+        Back to graph
       </button>
-      <button
-        @click="$emit('close')"
-        class="p-2 rounded-lg transition-all shadow-lg hover:opacity-80"
-        style="
-          background: var(--color-background);
-          border: 1px solid var(--color-border);
-          color: var(--color-text-secondary);
-          cursor: pointer;
-        "
-        title="Close chat"
-      >
-        <PhX :size="16" />
-      </button>
-    </div>
+      <h2 v-else class="chat-title">{{ isNewRootMode ? 'New thread' : 'Thread' }}</h2>
 
-    <!-- Messages -->
-    <div
-      ref="messagesContainer"
-      role="log"
-      aria-live="polite"
-      class="flex-1 overflow-y-auto p-4 pt-16"
-    >
-      <div
-        v-if="path.length === 0 && !isNewRootMode"
-        class="flex items-center justify-center h-full px-5 py-10"
-      >
-        <p class="text-xs text-center font-medium" style="color: var(--color-text-tertiary)">
-          Type a message into the chat to create a new thread
-        </p>
-      </div>
-
-      <div v-if="isNewRootMode" class="flex items-center justify-center h-full px-5 py-10">
-        <div class="text-center">
-          <div class="text-4xl mb-4">🌊</div>
-          <p
-            class="text-sm font-semibold mb-2"
-            style="color: var(--color-text-primary); letter-spacing: -0.01em"
-          >
-            Start a New Thread
-          </p>
-          <p class="text-xs font-medium" style="color: var(--color-text-tertiary)">
-            This will create a new root conversation node. Type your message below to begin.
-          </p>
-        </div>
-      </div>
-
-      <div v-else class="flex flex-col gap-3">
-        <div
-          v-for="message in path"
-          :key="message.id"
-          class="p-4 cursor-pointer transition-all duration-200 ease-material rounded-lg card-material hover:-translate-x-1"
-          :class="{
-            'bg-primary/20 border-primary/40': message.type === 'user',
-            'bg-secondary/20 border-secondary/40': message.type === 'ai',
-            'border-2 border-primary shadow-[0_0_0_3px] shadow-primary/30':
-              message.id === selectedNodeId,
-          }"
-          @click.stop="$emit('node-select', message.id)"
+      <div class="chat-header-actions">
+        <button
+          v-if="layout === 'panel'"
+          class="icon-btn"
+          title="Open full screen"
+          @click="$emit('pop-out')"
         >
-          <!-- Header -->
-          <div class="flex justify-between items-center mb-2.5 gap-2">
-            <div class="flex items-center gap-2">
-              <span
-                class="text-[10.5px] font-bold px-2.5 py-1 rounded-md uppercase tracking-wider border flex items-center gap-1.5"
-                :class="
-                  message.type === 'user'
-                    ? 'bg-primary/30 border-primary/50 text-primary'
-                    : 'bg-secondary/30 border-secondary/50 text-secondary'
-                "
-              >
-                <PhUser v-if="message.type === 'user'" :size="12" />
-                <PhRobot v-else :size="12" />
-                <span>{{ message.type === 'user' ? 'YOU' : 'AI' }}</span>
-              </span>
-              <span
-                v-if="getBranchCount(message.id, props.allNodes) > 0"
-                class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-accent/30 border border-accent/50 text-accent flex items-center gap-1"
-                :title="`${getBranchCount(message.id, props.allNodes)} branch${getBranchCount(message.id, props.allNodes) > 1 ? 'es' : ''} from highlighted text`"
-              >
-                <PhGitBranch :size="11" />
-                <span>{{ getBranchCount(message.id, props.allNodes) }}</span>
-              </span>
-            </div>
-            <span
-              v-if="message.model"
-              class="text-[11px] font-medium text-white/75 overflow-hidden text-ellipsis whitespace-nowrap"
-            >
-              {{ message.model.name }}
-            </span>
-          </div>
+          <PhArrowsOut :size="16" />
+        </button>
+        <button v-if="layout === 'panel'" class="icon-btn" title="Close" @click="$emit('close')">
+          <PhX :size="16" />
+        </button>
+      </div>
+    </header>
 
-          <!-- Branch Metadata (if this message is a branch) -->
-          <div
-            v-if="message.branchMetadata"
-            class="mb-2 p-2.5 bg-accent/10 border border-accent/30 rounded-lg"
+    <div ref="messagesContainer" role="log" aria-live="polite" class="chat-scroll">
+      <div class="chat-messages">
+        <template v-if="!isNewRootMode">
+          <article
+            v-for="message in path"
+            :key="message.id"
+            class="msg"
+            :class="[
+              message.type === 'user' ? 'msg-user' : 'msg-ai',
+              { 'is-selected': message.id === selectedNodeId },
+            ]"
+            @click.stop="$emit('node-select', message.id)"
           >
-            <div class="text-[10px] font-bold text-white/60 uppercase tracking-wider mb-1.5">
-              Selected Text
+            <p v-if="message.branchMetadata" class="msg-quote">
+              <PhArrowBendDownRight :size="12" class="shrink-0 mt-0.5" />
+              <span>{{ message.branchMetadata.highlightedText }}</span>
+            </p>
+
+            <div v-if="message.type === 'ai'" class="msg-meta">
+              <span class="msg-model">{{ message.model?.name ?? 'Assistant' }}</span>
+              <span
+                v-if="branchCounts[message.id]"
+                class="msg-branches"
+                :title="`${branchCounts[message.id]} ${branchCounts[message.id] === 1 ? 'branch' : 'branches'} from selected text`"
+              >
+                <PhGitBranch :size="12" />
+                {{ branchCounts[message.id] }}
+              </span>
+              <span v-if="message.state === 'generating'" class="spinner"></span>
             </div>
+
             <div
-              class="text-[12px] text-white/75 italic font-medium pl-2 border-l-2 border-accent/50"
+              class="msg-body markdown-content"
+              @mouseup.stop="handleTextSelection($event, message.id)"
             >
-              "{{ message.branchMetadata.highlightedText }}"
+              <div v-if="message.content" v-html="renderMarkdown(message.content)"></div>
+              <span v-else-if="message.state === 'generating'" class="msg-muted">Thinking</span>
             </div>
-          </div>
 
-          <!-- Content -->
-          <div
-            class="text-white/95 text-[13.5px] leading-relaxed mb-2.5 break-words markdown-content"
-            @mouseup.stop="handleTextSelection($event, message.id)"
-          >
-            <div v-html="renderMarkdown(message.content || '...')"></div>
-            <span
-              v-if="message.state === 'generating'"
-              class="inline-block animate-blink text-info font-bold"
-              >▊</span
-            >
-          </div>
+            <p v-if="message.state === 'error'" class="msg-error">
+              <PhWarningCircle :size="14" class="shrink-0 mt-px" />
+              <span>{{ message.error || 'The response failed.' }}</span>
+            </p>
+          </article>
 
-          <!-- Error detail -->
-          <div
-            v-if="message.state === 'error' && message.error"
-            class="text-[11.5px] leading-snug mb-2.5 px-2.5 py-2 rounded-md break-words"
-            style="
-              color: var(--color-error);
-              background: var(--color-error-bg);
-              border: 1px solid var(--color-error);
-            "
-          >
-            {{ message.error }}
-          </div>
-
-          <!-- Footer -->
-          <div class="flex justify-between items-center text-[11px] text-white/70">
-            <span class="font-medium">
-              {{ formatTime(message.timestamp) }}
-            </span>
-            <span
-              v-if="message.state === 'error'"
-              class="text-error font-bold flex items-center gap-1"
-            >
-              <PhWarning :size="12" />
-              <span>Error</span>
-            </span>
-          </div>
-        </div>
-
-        <!-- Multi-model prompt: shown once after first AI response with single model (3B) -->
-        <div
-          v-if="showMultiModelPrompt"
-          class="p-3 rounded-lg text-center animate-fade-in"
-          style="background: rgba(13, 153, 255, 0.08); border: 1px solid rgba(13, 153, 255, 0.2)"
-        >
-          <p class="text-xs font-medium mb-2" style="color: var(--color-primary)">
-            Want to see how another AI answers?
-          </p>
-          <button
-            @click="
-              addModelSlot();
-              multiModelPromptDismissed = true;
-              chatAnalytics.capture('multi_model_prompt_clicked');
-            "
-            class="btn-material text-xs"
-            style="
-              padding: 5px 12px;
-              font-weight: 600;
-              background: var(--color-primary-muted);
-              color: var(--color-primary);
-              border-color: var(--color-primary);
-            "
-          >
-            + Add a second model
-          </button>
-          <button
-            @click="multiModelPromptDismissed = true"
-            class="block mx-auto mt-1 text-[10px] bg-transparent border-none cursor-pointer"
-            style="color: var(--color-text-tertiary)"
-          >
-            Dismiss
-          </button>
-        </div>
-
-        <!-- Post-response upgrade nudge: shown on free tier (2D) -->
-        <div
-          v-if="showUpgradeNudge"
-          class="p-3 rounded-lg animate-fade-in"
-          style="background: rgba(162, 89, 255, 0.08); border: 1px solid rgba(162, 89, 255, 0.2)"
-        >
-          <p class="text-xs font-medium mb-1" style="color: var(--color-accent)">
-            This response used {{ lastAIModelName }}.
-          </p>
-          <p class="text-[11px] mb-2" style="color: var(--color-text-secondary)">
-            Try premium models like Claude or GPT-5 with Pro.
-          </p>
-          <div class="flex items-center gap-2">
+          <div v-if="showMultiModelPrompt" class="chat-nudge">
+            <span>Compare this answer with another model</span>
             <button
+              class="btn-ghost"
+              @click="
+                addModelSlot();
+                multiModelPromptDismissed = true;
+                chatAnalytics.capture('multi_model_prompt_clicked');
+              "
+            >
+              <PhPlus :size="12" />
+              Add model
+            </button>
+            <button class="icon-btn" title="Dismiss" @click="multiModelPromptDismissed = true">
+              <PhX :size="12" />
+            </button>
+          </div>
+
+          <div v-if="showUpgradeNudge" class="chat-nudge">
+            <span>Claude, GPT and Gemini models come with Pro</span>
+            <button
+              class="btn-ghost"
               @click="
                 chatAnalytics.capture('upgrade_prompt_clicked', {
                   source: 'post_response',
@@ -251,30 +104,17 @@
                 });
                 subscription.upgradeToTier('pro');
               "
-              class="btn-material text-xs"
-              style="
-                padding: 5px 12px;
-                font-weight: 600;
-                background: rgba(162, 89, 255, 0.15);
-                color: var(--color-accent);
-                border-color: rgba(162, 89, 255, 0.3);
-              "
             >
-              Upgrade to Pro
+              Upgrade
             </button>
-            <button
-              @click="upgradeNudgeDismissed = true"
-              class="text-[10px] bg-transparent border-none cursor-pointer"
-              style="color: var(--color-text-tertiary)"
-            >
-              Dismiss
+            <button class="icon-btn" title="Dismiss" @click="upgradeNudgeDismissed = true">
+              <PhX :size="12" />
             </button>
           </div>
-        </div>
+        </template>
       </div>
     </div>
 
-    <!-- Web Search Upgrade Popover -->
     <UpgradePopover
       :visible="webSearchUpgrade.visible"
       :position="webSearchUpgrade.position"
@@ -294,12 +134,11 @@
       "
     />
 
-    <!-- Input Area -->
-    <div class="p-4 card-material">
+    <div class="chat-input">
       <ChatInputArea
         ref="inputArea"
         v-model="inputText"
-        compact
+        :compact="layout === 'panel'"
         :resend-mode="resendMode"
         :selected-user-message="selectedUserMessage"
         :selected-model-ids="selectedModelIds"
@@ -328,14 +167,15 @@
 import { ref, computed, watch, watchEffect, nextTick } from 'vue';
 import type { MessageNode, Settings, LLMModel } from '../types';
 import {
-  PhUser,
-  PhRobot,
   PhGitBranch,
-  PhWarning,
-  PhArrowSquareOut,
+  PhWarningCircle,
+  PhArrowsOut,
+  PhArrowLeft,
+  PhArrowBendDownRight,
+  PhPlus,
   PhX,
 } from '@phosphor-icons/vue';
-import { renderMarkdown, formatTime, getBranchCount } from '../utils/chat';
+import { renderMarkdown } from '../utils/chat';
 import TextHighlightPopover from './TextHighlightPopover.vue';
 import ChatInputArea from './ChatInputArea.vue';
 import UpgradePopover from './UpgradePopover.vue';
@@ -344,73 +184,76 @@ import { usePostHog } from '../composables/usePostHog';
 
 const chatAnalytics = usePostHog();
 
-interface Props {
-  path: MessageNode[];
-  selectedNodeId: string | null;
-  isNewRootMode?: boolean;
-  allNodes?: Record<string, MessageNode>;
-  settings?: Settings;
-  isSending?: boolean;
-  currentUser?: ChatPanelUser | null;
-}
+const props = withDefaults(
+  defineProps<{
+    path: MessageNode[];
+    selectedNodeId: string | null;
+    isNewRootMode?: boolean;
+    allNodes?: Record<string, MessageNode>;
+    settings?: Settings;
+    isSending?: boolean;
+    currentUser?: ChatPanelUser | null;
+    layout?: 'panel' | 'full';
+  }>(),
+  { layout: 'panel' }
+);
 
-interface Emits {
-  (e: 'send', content: string, models: LLMModel[], webSearchEnabled: boolean): void;
-  (e: 'node-select', nodeId: string): void;
-  (
-    e: 'branch-from-text',
+const emit = defineEmits<{
+  send: [content: string, models: LLMModel[], webSearchEnabled: boolean];
+  'node-select': [nodeId: string];
+  'branch-from-text': [
     nodeId: string,
     highlightedText: string,
     elaborationPrompt: string,
     models: LLMModel[],
-    webSearchEnabled: boolean
-  ): void;
-  (e: 'chat-model-changed', modelIds: string[]): void;
-  (e: 'close'): void;
-  (e: 'pop-out'): void;
-  (e: 'resend', userNodeId: string, models: LLMModel[], webSearchEnabled: boolean): void;
+    webSearchEnabled: boolean,
+  ];
+  'chat-model-changed': [modelIds: string[]];
+  close: [];
+  'pop-out': [];
+  resend: [userNodeId: string, models: LLMModel[], webSearchEnabled: boolean];
+}>();
+
+const branchCounts = computed(() => {
+  const counts: Record<string, number> = {};
+  for (const node of Object.values(props.allNodes ?? {})) {
+    const source = node.branchMetadata?.sourceNodeId;
+    if (source) counts[source] = (counts[source] ?? 0) + 1;
+  }
+  return counts;
+});
+
+function persistentFlag(key: string) {
+  const flag = ref(localStorage.getItem(key) === 'true');
+  watch(flag, (value) => {
+    if (value) localStorage.setItem(key, 'true');
+  });
+  return flag;
 }
 
-const props = defineProps<Props>();
-const emit = defineEmits<Emits>();
+const multiModelPromptDismissed = persistentFlag('riverchat:multiModelPromptDismissed');
+const upgradeNudgeDismissed = persistentFlag('riverchat:upgradeNudgeDismissed');
 
-// Dismissal flags persisted to localStorage so they survive remounts
-const MULTI_MODEL_PROMPT_DISMISSED_KEY = 'riverchat:multiModelPromptDismissed';
-const UPGRADE_NUDGE_DISMISSED_KEY = 'riverchat:upgradeNudgeDismissed';
-
-// Multi-model prompt: show once after first AI response with single model
-const multiModelPromptDismissed = ref(
-  localStorage.getItem(MULTI_MODEL_PROMPT_DISMISSED_KEY) === 'true'
+const completedAI = computed(() =>
+  props.path.filter((m) => m.type === 'ai' && m.state === 'complete')
 );
-watch(multiModelPromptDismissed, (dismissed) => {
-  if (dismissed) localStorage.setItem(MULTI_MODEL_PROMPT_DISMISSED_KEY, 'true');
-});
-const showMultiModelPrompt = computed(() => {
-  if (multiModelPromptDismissed.value) return false;
-  if (props.settings?.hasSeenMultiModelPrompt) return false;
-  // Show after first AI response when user has only 1 model selected
-  const hasAIResponse = props.path.some((m) => m.type === 'ai' && m.state === 'complete');
-  return hasAIResponse && selectedModelIds.value.length === 1;
-});
 
-// Post-response upgrade nudge (2D): show on free tier after AI responses
-const upgradeNudgeDismissed = ref(localStorage.getItem(UPGRADE_NUDGE_DISMISSED_KEY) === 'true');
-watch(upgradeNudgeDismissed, (dismissed) => {
-  if (dismissed) localStorage.setItem(UPGRADE_NUDGE_DISMISSED_KEY, 'true');
-});
-const showUpgradeNudge = computed(() => {
-  if (upgradeNudgeDismissed.value) return false;
-  if (subscription.tier.value !== 'free') return false;
-  // Show after the 2nd completed AI response
-  const completedAI = props.path.filter((m) => m.type === 'ai' && m.state === 'complete');
-  return completedAI.length >= 2;
-});
-const lastAIModelName = computed(() => {
-  const aiMessages = props.path.filter((m) => m.type === 'ai' && m.state === 'complete');
-  return aiMessages.length > 0
-    ? (aiMessages[aiMessages.length - 1]?.model?.name ?? 'this model')
-    : 'this model';
-});
+const showMultiModelPrompt = computed(
+  () =>
+    !multiModelPromptDismissed.value &&
+    !props.settings?.hasSeenMultiModelPrompt &&
+    completedAI.value.length > 0 &&
+    selectedModelIds.value.length === 1 &&
+    selectedModelIds.value.length < subscription.maxModelsPerPrompt.value
+);
+
+const showUpgradeNudge = computed(
+  () =>
+    !upgradeNudgeDismissed.value &&
+    !showMultiModelPrompt.value &&
+    subscription.tier.value === 'free' &&
+    completedAI.value.length >= 2
+);
 
 const {
   inputText,
@@ -444,34 +287,25 @@ const {
     'chat-model-changed': (...args) => emit('chat-model-changed', ...args),
     resend: (...args) => emit('resend', ...args),
   },
-  { textareaMinHeight: '40px' }
+  { textareaMinHeight: '24px' }
 );
 
-// Whether to show the resend UI instead of the normal input
 const resendMode = computed(
   () =>
     !canSend.value && !props.isNewRootMode && props.path.length > 0 && !!selectedUserMessage.value
 );
 
-// Wire the input area's textarea element into the chat panel composable
 const inputArea = ref<InstanceType<typeof ChatInputArea> | null>(null);
 watchEffect(() => {
   textareaRef.value = inputArea.value?.textarea ?? null;
 });
 
-// Consolidated autofocus logic - focus textarea when it becomes available
 watch(
-  [() => props.isNewRootMode, () => props.selectedNodeId, () => props.path, canSend],
+  [() => props.isNewRootMode, () => props.selectedNodeId, canSend],
   async () => {
-    const shouldFocus =
-      props.isNewRootMode || (canSend.value && !props.isNewRootMode && props.path.length > 0);
-    if (shouldFocus) {
+    if (props.isNewRootMode || (canSend.value && props.path.length > 0)) {
       await nextTick();
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          textareaRef.value?.focus();
-        });
-      });
+      requestAnimationFrame(() => textareaRef.value?.focus());
     }
   },
   { immediate: true, flush: 'post' }

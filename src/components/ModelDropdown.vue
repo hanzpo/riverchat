@@ -1,15 +1,17 @@
 <template>
-  <div class="relative" ref="dropdownRef">
+  <div ref="dropdownRef" class="relative">
     <button
+      type="button"
+      class="model-trigger"
+      aria-haspopup="menu"
+      :aria-expanded="isOpen"
       @click="isOpen = !isOpen"
-      class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-all hover:bg-white/10"
-      style="color: var(--color-text-primary); border: 1px solid var(--color-border)"
     >
       <span class="truncate max-w-[160px]">{{ selectedModelName }}</span>
       <PhCaretDown
         :size="10"
         weight="bold"
-        class="flex-shrink-0 transition-transform"
+        class="shrink-0 transition-transform"
         :class="{ 'rotate-180': isOpen }"
       />
     </button>
@@ -18,74 +20,48 @@
       <div v-if="isOpen" class="fixed inset-0 z-[400]" @click="isOpen = false" />
       <div
         v-if="isOpen"
-        ref="menuRef"
-        class="fixed z-[400] w-[280px] max-h-[360px] overflow-y-auto rounded-lg shadow-xl py-1"
+        role="menu"
+        class="model-menu fixed z-[400] w-[280px] overflow-y-auto"
         :style="menuStyle"
-        style="background: var(--color-background); border: 1px solid var(--color-border)"
       >
         <template v-for="cat in CATEGORY_ORDER" :key="cat">
           <div v-if="modelsInCategory(cat).length > 0">
-            <div class="px-3 py-1.5 flex items-center gap-2">
-              <span
-                class="text-[10px] font-bold uppercase tracking-wider"
-                style="color: var(--color-text-tertiary)"
-              >
-                {{ CATEGORY_LABELS[cat] }}
-              </span>
-              <span
-                v-if="!canAccessCategory(cat)"
-                class="text-[9px] font-bold px-1.5 py-0.5 rounded"
-                style="
-                  background: rgba(249, 115, 22, 0.2);
-                  color: rgb(249, 115, 22);
-                  border: 1px solid rgba(249, 115, 22, 0.3);
-                "
-              >
+            <div class="context-menu-item-header flex items-center gap-2">
+              {{ CATEGORY_LABELS[cat] }}
+              <span v-if="!canAccessCategory(cat)" class="lock-pill">
+                <PhLock :size="10" />
                 {{ CATEGORY_MIN_TIER[cat] === 'pro' ? 'Pro' : 'Max' }}
               </span>
             </div>
             <button
               v-for="model in modelsInCategory(cat)"
               :key="model.id"
+              type="button"
+              role="menuitem"
+              class="model-item"
+              :class="{ 'model-item-locked': !canAccessCategory(cat) }"
               @click="
                 canAccessCategory(cat) ? selectModel(model.id) : showUpgradeForModel(model, $event)
-              "
-              class="w-full text-left px-3 py-2 flex items-center justify-between transition-colors"
-              :class="
-                canAccessCategory(cat)
-                  ? 'hover:bg-white/5 cursor-pointer'
-                  : 'opacity-40 cursor-pointer hover:opacity-60'
               "
             >
               <div class="min-w-0">
                 <div
-                  class="text-xs font-semibold truncate"
-                  :style="
-                    model.id === selectedModelId
-                      ? 'color: var(--color-primary);'
-                      : 'color: var(--color-text-primary);'
-                  "
+                  class="text-[13px] truncate"
+                  :class="model.id === selectedModelId ? 'font-medium' : ''"
                 >
                   {{ model.name }}
                 </div>
-                <div class="text-[10px] truncate" style="color: var(--color-text-tertiary)">
+                <div class="text-xs truncate" style="color: var(--color-text-tertiary)">
                   {{ model.provider }}
                 </div>
               </div>
-              <PhCheck
-                v-if="model.id === selectedModelId"
-                :size="14"
-                weight="bold"
-                class="flex-shrink-0"
-                style="color: var(--color-primary)"
-              />
+              <PhCheck v-if="model.id === selectedModelId" :size="14" class="shrink-0" />
             </button>
           </div>
         </template>
       </div>
     </Teleport>
 
-    <!-- Upgrade Popover for locked models -->
     <UpgradePopover
       :visible="upgradePopover.visible"
       :position="upgradePopover.position"
@@ -106,7 +82,7 @@ import { useSubscription } from '../composables/useSubscription';
 import { usePostHog } from '../composables/usePostHog';
 import { sortModels } from '../services/openrouter';
 import UpgradePopover from './UpgradePopover.vue';
-import { PhCaretDown, PhCheck } from '@phosphor-icons/vue';
+import { PhCaretDown, PhCheck, PhLock } from '@phosphor-icons/vue';
 
 interface Props {
   selectedModelId: string | null;
@@ -117,6 +93,10 @@ interface Emits {
   (e: 'select', modelId: string): void;
 }
 
+const MENU_MAX_HEIGHT = 360;
+const MENU_WIDTH = 280;
+const VIEWPORT_MARGIN = 8;
+
 const props = defineProps<Props>();
 const emit = defineEmits<Emits>();
 const { canAccessCategory, upgradeToTier } = useSubscription();
@@ -124,7 +104,6 @@ const posthogAnalytics = usePostHog();
 
 const isOpen = ref(false);
 const dropdownRef = ref<HTMLElement | null>(null);
-const menuRef = ref<HTMLElement | null>(null);
 const menuStyle = ref<Record<string, string>>({});
 
 const upgradePopover = ref({
@@ -153,13 +132,13 @@ function selectModel(modelId: string) {
 }
 
 function showUpgradeForModel(model: LLMModel, event: MouseEvent) {
-  const rect = (event.target as HTMLElement).getBoundingClientRect();
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
   const targetTier = CATEGORY_MIN_TIER[model.category] as 'pro' | 'max';
   upgradePopover.value = {
     visible: true,
     position: { top: rect.top, left: rect.right + 8 },
     title: `Unlock ${model.name}`,
-    description: `${CATEGORY_LABELS[model.category]} models require a ${targetTier === 'max' ? 'Max' : 'Pro'} subscription.`,
+    description: `${CATEGORY_LABELS[model.category]} models need a ${targetTier === 'max' ? 'Max' : 'Pro'} plan.`,
     targetTier,
   };
   isOpen.value = false;
@@ -170,30 +149,99 @@ function showUpgradeForModel(model: LLMModel, event: MouseEvent) {
   });
 }
 
-function handleUpgrade(tier: 'pro' | 'max') {
+async function handleUpgrade(tier: 'pro' | 'max') {
   upgradePopover.value.visible = false;
   posthogAnalytics.capture('upgrade_prompt_clicked', {
     source: 'model_dropdown',
     target_tier: tier,
   });
-  upgradeToTier(tier);
+  try {
+    await upgradeToTier(tier);
+  } catch (error) {
+    console.error('Failed to start checkout:', error);
+  }
 }
 
 watch(isOpen, async (open) => {
-  if (open && dropdownRef.value) {
-    await nextTick();
-    const rect = dropdownRef.value.getBoundingClientRect();
-    const menuHeight = 360;
-    const menuWidth = 280;
-    const spaceBelow = window.innerHeight - rect.bottom - 8;
-    const top = spaceBelow >= menuHeight ? rect.bottom + 4 : rect.top - menuHeight - 4;
-    // Clamp left so menu doesn't overflow right edge of viewport
-    const maxLeft = window.innerWidth - menuWidth - 8;
-    const left = Math.max(8, Math.min(rect.left, maxLeft));
-    menuStyle.value = {
-      top: `${Math.max(8, top)}px`,
-      left: `${left}px`,
-    };
-  }
+  if (!open || !dropdownRef.value) return;
+  await nextTick();
+  const rect = dropdownRef.value.getBoundingClientRect();
+  const spaceBelow = window.innerHeight - rect.bottom - VIEWPORT_MARGIN;
+  const spaceAbove = rect.top - VIEWPORT_MARGIN;
+  const left = Math.max(
+    VIEWPORT_MARGIN,
+    Math.min(rect.left, window.innerWidth - MENU_WIDTH - VIEWPORT_MARGIN)
+  );
+  const openBelow = spaceBelow >= MENU_MAX_HEIGHT || spaceBelow >= spaceAbove;
+  const maxHeight = Math.min(MENU_MAX_HEIGHT, (openBelow ? spaceBelow : spaceAbove) - 4);
+  // Anchor by bottom when opening upward so a short menu sits against the trigger.
+  menuStyle.value = openBelow
+    ? { top: `${rect.bottom + 4}px`, left: `${left}px`, maxHeight: `${maxHeight}px` }
+    : {
+        bottom: `${window.innerHeight - rect.top + 4}px`,
+        left: `${left}px`,
+        maxHeight: `${maxHeight}px`,
+      };
 });
 </script>
+
+<style scoped>
+.model-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+  transition: background-color 0.12s var(--ease-in-out);
+}
+
+.model-trigger:hover {
+  background: var(--color-background-hover);
+}
+
+.model-menu {
+  background: var(--color-background-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-xl);
+  padding: 4px;
+  animation: var(--animate-fadeIn);
+}
+
+.model-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  text-align: left;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.model-item:hover {
+  background: var(--color-background-hover);
+}
+
+.model-item-locked {
+  opacity: 0.5;
+}
+
+.lock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-light);
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--color-text-secondary);
+}
+</style>

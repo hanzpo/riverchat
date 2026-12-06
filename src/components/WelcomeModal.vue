@@ -6,52 +6,30 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="welcome-modal-title"
-      class="modal-content w-[440px] p-8 text-center"
+      class="modal-content w-[400px] p-6"
     >
-      <!-- Balance hero -->
-      <div class="mb-1">
-        <div
-          class="text-4xl font-bold mb-1"
-          style="color: var(--color-success); letter-spacing: -0.03em"
-        >
-          $2.00
-        </div>
-        <p class="text-xs font-medium" style="color: var(--color-text-secondary)">
-          free credits added to your account
-        </p>
-      </div>
-
-      <div class="my-5" style="border-top: 1px solid var(--color-border)"></div>
-
-      <h1
-        id="welcome-modal-title"
-        class="text-lg font-semibold mb-2"
-        style="color: var(--color-text-primary); letter-spacing: -0.02em"
-      >
-        Your AI conversations, visualized.
+      <h1 id="welcome-modal-title" class="text-base font-semibold mb-1">
+        Your AI conversations, visualized
       </h1>
-      <p class="text-xs leading-relaxed mb-6" style="color: var(--color-text-secondary)">
-        Branch, compare, and explore ideas across models. No sign-up needed.
+      <p class="text-[13px] mb-5" style="color: var(--color-text-secondary)">
+        Branch, compare and explore ideas across models. No sign-up needed.
       </p>
 
-      <!-- CTA -->
+      <div class="card-material flex items-baseline justify-between px-4 py-3 mb-5">
+        <span class="text-[13px]" style="color: var(--color-text-secondary)">
+          Free credits, refreshed monthly
+        </span>
+        <span class="text-base font-semibold tabular-nums">$2.00</span>
+      </div>
+
       <button
+        type="button"
+        class="btn-primary w-full"
+        style="padding: 8px 12px"
         @click="emit('close')"
-        class="btn-material w-full mb-3"
-        style="
-          padding: 12px 24px;
-          font-weight: 700;
-          font-size: 14px;
-          background: var(--color-primary-muted);
-          color: var(--color-primary);
-          border-color: var(--color-primary);
-        "
       >
         Start chatting
       </button>
-      <p class="text-[11px]" style="color: var(--color-text-tertiary)">
-        Credits refresh monthly. Sign up anytime to keep your conversations.
-      </p>
     </div>
   </div>
 </template>

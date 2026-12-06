@@ -245,7 +245,7 @@ export function useKeyboardShortcuts(opts: KeyboardShortcutsOptions) {
         }
 
         // Ctrl/Cmd + Delete: Delete branch
-        if ((e.ctrlKey || e.metaKey) && e.key === 'Delete') {
+        if ((e.ctrlKey || e.metaKey) && (e.key === 'Delete' || e.key === 'Backspace') && !isTyping) {
           e.preventDefault();
           opts.deleteBranch(selectedNodeId.value);
         }

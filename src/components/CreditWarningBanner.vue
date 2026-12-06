@@ -1,62 +1,56 @@
 <template>
-  <!-- Floating banner for low/critical balance -->
   <div
     v-if="visible && !dismissed"
-    class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[100] px-5 py-3 rounded-lg shadow-lg flex items-center gap-3 text-sm font-medium max-w-md"
-    :style="bannerStyle"
+    role="status"
+    class="floating-banner fixed bottom-4 left-1/2 -translate-x-1/2 z-[100] max-w-md"
   >
-    <span>{{ message }}</span>
-    <button @click="$emit('upgrade')" class="btn-material shrink-0" :style="buttonStyle">
-      Upgrade
-    </button>
+    <PhWarningCircle
+      :size="16"
+      class="shrink-0"
+      :style="{ color: isCritical ? 'var(--color-error)' : 'var(--color-warning)' }"
+    />
+    <span class="text-[13px] flex-1">{{ message }}</span>
+    <button type="button" class="btn-primary shrink-0" @click="$emit('upgrade')">Upgrade</button>
     <button
+      type="button"
+      class="icon-btn shrink-0"
+      style="width: 26px; height: 26px"
+      aria-label="Dismiss"
       @click="dismissed = true"
-      class="shrink-0 opacity-60 hover:opacity-100 transition-opacity"
-      style="color: inherit"
-      title="Dismiss"
     >
-      &times;
+      <PhX :size="14" />
     </button>
   </div>
 
-  <!-- Blocking overlay when balance is zero -->
   <div v-if="isZero" class="modal-backdrop z-[150]">
-    <div class="modal-content w-[440px] p-8 text-center">
-      <div class="text-3xl font-bold mb-2" style="color: var(--color-error)">Out of credits</div>
-      <p class="text-sm mb-6" style="color: var(--color-text-secondary)">
-        Upgrade your plan to keep chatting.
+    <div
+      ref="modalEl"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="out-of-credits-title"
+      class="modal-content w-[400px] p-6"
+    >
+      <h2 id="out-of-credits-title" class="text-base font-semibold mb-1">Out of credits</h2>
+      <p class="text-[13px] mb-5" style="color: var(--color-text-secondary)">
+        Upgrade to keep chatting, or wait for your free credits to reset next month.
       </p>
-      <div class="flex gap-3 justify-center">
-        <button
-          @click="$emit('upgrade-to', 'pro')"
-          class="btn-material"
-          style="
-            padding: 10px 20px;
-            font-weight: 600;
-            background: var(--color-primary-muted);
-            color: var(--color-primary);
-            border-color: var(--color-primary);
-          "
-        >
-          Pro &mdash; $20/mo
+      <div class="flex gap-2 justify-end">
+        <button type="button" class="btn-material" @click="$emit('upgrade-to', 'max')">
+          Max · $100/mo
         </button>
-        <button
-          @click="$emit('upgrade-to', 'max')"
-          class="btn-material"
-          style="padding: 10px 20px; font-weight: 600"
-        >
-          Max &mdash; $100/mo
+        <button type="button" class="btn-primary" @click="$emit('upgrade-to', 'pro')">
+          Pro · $20/mo
         </button>
       </div>
-      <p class="text-xs mt-4" style="color: var(--color-text-tertiary)">
-        Credits refresh monthly, or upgrade for more.
-      </p>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
+import { PhWarningCircle, PhX } from '@phosphor-icons/vue';
+import { useModalA11y } from '../composables/useModalA11y';
 
 const props = defineProps<{
   isLow: boolean;
@@ -70,6 +64,8 @@ defineEmits<{
 }>();
 
 const dismissed = ref(false);
+const modalEl = ref<HTMLElement | null>(null);
+useModalA11y(() => props.isZero, modalEl);
 
 const visible = computed(() => props.isLow || props.isCritical);
 
@@ -77,15 +73,24 @@ const message = computed(() =>
   props.isCritical ? 'Almost out of credits' : 'Credits running low'
 );
 
-const bannerStyle = computed(() =>
-  props.isCritical
-    ? 'background: rgba(220, 38, 38, 0.15); border: 1px solid rgba(220, 38, 38, 0.4); color: #fca5a5;'
-    : 'background: rgba(234, 179, 8, 0.15); border: 1px solid rgba(234, 179, 8, 0.4); color: #fde68a;'
-);
-
-const buttonStyle = computed(() =>
-  props.isCritical
-    ? 'padding: 6px 14px; font-size: 13px; font-weight: 600; background: rgba(220, 38, 38, 0.2); color: #fca5a5; border-color: rgba(220, 38, 38, 0.5);'
-    : 'padding: 6px 14px; font-size: 13px; font-weight: 600; background: rgba(234, 179, 8, 0.2); color: #fde68a; border-color: rgba(234, 179, 8, 0.5);'
+watch(
+  () => props.isCritical,
+  (critical) => {
+    if (critical) dismissed.value = false;
+  }
 );
 </script>
+
+<style scoped>
+.floating-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 12px;
+  border-radius: 10px;
+  background: var(--color-background-elevated);
+  border: 1px solid var(--color-border-light);
+  box-shadow: var(--shadow-lg);
+  color: var(--color-text-primary);
+}
+</style>

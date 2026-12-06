@@ -370,11 +370,6 @@ export function useRiverChat() {
     }
   }
 
-  function updateNodeContent(nodeId: string, content: string): void {
-    const node = currentRiver.value?.nodes[nodeId];
-    if (node) node.content = content;
-  }
-
   function updateNodePosition(nodeId: string, position: { x: number; y: number }): void {
     const node = currentRiver.value?.nodes[nodeId];
     if (node) node.position = position;
@@ -518,7 +513,6 @@ export function useRiverChat() {
     createBranchNode,
     generateAIResponse,
     deleteNode,
-    updateNodeContent,
     updateNodePosition,
     updateNodePositionsBatch,
     getPathToNode,

@@ -89,6 +89,12 @@ export const createCheckout = onCall(
       `${origin}/?checkout=success`,
       `${origin}/?checkout=cancel`
     );
+    if (!url) {
+      throw new HttpsError(
+        'already-exists',
+        'Your payment for this plan is being processed. Refresh in a moment.'
+      );
+    }
 
     return { url };
   }

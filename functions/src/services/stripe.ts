@@ -116,8 +116,13 @@ export async function getOrCreateCustomer(
   }
 }
 
+const CHECKOUT_DEDUP_WINDOW_MS = 10 * 60 * 1000;
+
 /**
  * Create a Stripe Checkout session for a subscription (Pro or Max).
+ * A customer has at most one open subscription checkout: an open session for
+ * the same tier is reused, open sessions for another tier are expired, and
+ * concurrent calls share one session through the idempotency key.
  */
 export async function createSubscriptionCheckout(
   customerId: string,
@@ -126,19 +131,62 @@ export async function createSubscriptionCheckout(
   tier: string,
   successUrl: string,
   cancelUrl: string
-): Promise<string> {
+): Promise<string | null> {
   const stripe = getStripe();
-  const session = await stripe.checkout.sessions.create({
+  const open = await stripe.checkout.sessions.list({
     customer: customerId,
-    mode: 'subscription',
-    line_items: [{ price: priceId, quantity: 1 }],
-    success_url: successUrl,
-    cancel_url: cancelUrl,
-    client_reference_id: uid,
-    metadata: { uid, tier },
+    status: 'open',
+    limit: 100,
   });
+  for (const session of open.data) {
+    if (session.mode !== 'subscription') continue;
+    if (session.metadata?.tier === tier && session.url) return session.url;
+    await stripe.checkout.sessions.expire(session.id);
+  }
 
-  return session.url!;
+  const window = Math.floor(Date.now() / CHECKOUT_DEDUP_WINDOW_MS);
+  const session = await stripe.checkout.sessions.create(
+    {
+      customer: customerId,
+      mode: 'subscription',
+      line_items: [{ price: priceId, quantity: 1 }],
+      success_url: successUrl,
+      cancel_url: cancelUrl,
+      client_reference_id: uid,
+      metadata: { uid, tier },
+    },
+    { idempotencyKey: `subscription-checkout-${uid}-${tier}-${window}-${successUrl}` }
+  );
+
+  return session.url;
+}
+
+/**
+ * Cancel a subscription that duplicates one the user already has, and refund
+ * what its first invoice charged.
+ */
+export async function cancelDuplicateSubscription(
+  subscription: Stripe.Subscription
+): Promise<void> {
+  const stripe = getStripe();
+  if (subscription.status !== 'canceled') {
+    await stripe.subscriptions.cancel(subscription.id, { prorate: false });
+  }
+  const invoiceId =
+    typeof subscription.latest_invoice === 'string'
+      ? subscription.latest_invoice
+      : subscription.latest_invoice?.id;
+  if (!invoiceId) return;
+  const invoice = await stripe.invoices.retrieve(invoiceId);
+  const paymentIntent =
+    typeof invoice.payment_intent === 'string'
+      ? invoice.payment_intent
+      : invoice.payment_intent?.id;
+  if (!paymentIntent || invoice.amount_paid <= 0) return;
+  await stripe.refunds.create(
+    { payment_intent: paymentIntent, reason: 'duplicate' },
+    { idempotencyKey: `duplicate-subscription-refund-${subscription.id}` }
+  );
 }
 
 /**
@@ -210,6 +258,48 @@ export async function retrieveSubscription(
   }
 }
 
+const PORTAL_CONFIGURATION_KEY = 'riverchat-portal-v1';
+let portalConfigurationId: string | null = null;
+
+/**
+ * Portal configuration without plan switching. Plan changes go through
+ * createCheckout, which invoices the proration at once so the webhook can
+ * apply the matching credit change; portal switches would bill the proration
+ * on the next invoice and never adjust credits.
+ */
+async function getPortalConfigurationId(): Promise<string> {
+  if (portalConfigurationId) return portalConfigurationId;
+  const stripe = getStripe();
+  for await (const config of stripe.billingPortal.configurations.list({
+    active: true,
+    limit: 100,
+  })) {
+    if (config.metadata?.key === PORTAL_CONFIGURATION_KEY) {
+      portalConfigurationId = config.id;
+      return config.id;
+    }
+  }
+  const config = await stripe.billingPortal.configurations.create(
+    {
+      features: {
+        customer_update: { enabled: true, allowed_updates: ['email', 'address'] },
+        invoice_history: { enabled: true },
+        payment_method_update: { enabled: true },
+        subscription_cancel: {
+          enabled: true,
+          mode: 'at_period_end',
+          proration_behavior: 'none',
+        },
+        subscription_update: { enabled: false },
+      },
+      metadata: { key: PORTAL_CONFIGURATION_KEY },
+    },
+    { idempotencyKey: PORTAL_CONFIGURATION_KEY }
+  );
+  portalConfigurationId = config.id;
+  return config.id;
+}
+
 /**
  * Create a Stripe Customer Portal session.
  */
@@ -221,6 +311,7 @@ export async function createPortalSession(
   const session = await stripe.billingPortal.sessions.create({
     customer: customerId,
     return_url: returnUrl,
+    configuration: await getPortalConfigurationId(),
   });
 
   return session.url;

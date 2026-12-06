@@ -1,7 +1,11 @@
 import { onRequest } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import Stripe from 'stripe';
-import { constructWebhookEvent, retrieveSubscription } from '../services/stripe.js';
+import {
+  cancelDuplicateSubscription,
+  constructWebhookEvent,
+  retrieveSubscription,
+} from '../services/stripe.js';
 import { applyCreditChange } from '../services/credits.js';
 import {
   TIER_CONFIGS,
@@ -160,6 +164,14 @@ async function handleCheckoutCompleted(
       );
     }
 
+    if (await isDuplicateSubscription(uid, subscriptionId)) {
+      console.warn(
+        `Cancelling duplicate subscription ${subscriptionId} for user ${uid}: another one is live`
+      );
+      await cancelDuplicateSubscription(subscription);
+      return;
+    }
+
     const customerId = customerIdOf(session.customer);
     await db.doc(`users/${uid}`).update({
       stripeSubscriptionId: subscriptionId,
@@ -192,6 +204,13 @@ async function handleCheckoutCompleted(
       );
     }
   }
+}
+
+async function isDuplicateSubscription(uid: string, subscriptionId: string): Promise<boolean> {
+  const current = (await db.doc(`users/${uid}`).get()).data()?.stripeSubscriptionId;
+  if (typeof current !== 'string' || !current || current === subscriptionId) return false;
+  const existing = await retrieveSubscription(current);
+  return !!existing && (isLive(existing.status) || existing.status === 'past_due');
 }
 
 async function handleSubscriptionUpdated(

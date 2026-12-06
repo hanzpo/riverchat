@@ -28,6 +28,19 @@ interface SubscriptionState {
   openBillingPortal: () => Promise<void>;
 }
 
+let redirecting = false;
+
+async function redirectOnce(getUrl: () => Promise<string>) {
+  if (redirecting) return;
+  redirecting = true;
+  try {
+    window.location.href = await getUrl();
+  } catch (error) {
+    redirecting = false;
+    throw error;
+  }
+}
+
 export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   tier: 'free',
   subscriptionCredits: 0,
@@ -79,11 +92,11 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   },
 
   async upgradeToTier(targetTier) {
-    window.location.href = await callCreateCheckout(targetTier);
+    await redirectOnce(() => callCreateCheckout(targetTier));
   },
 
   async buyCredits(amountCents) {
-    window.location.href = await callCreateTopupCheckout(amountCents);
+    await redirectOnce(() => callCreateTopupCheckout(amountCents));
   },
 
   async openBillingPortal() {
